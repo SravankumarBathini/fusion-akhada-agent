@@ -543,6 +543,75 @@ async function sendTelegramApproval(
 // MAIN EXECUTION
 // --------------------------------------------------
 
+async function sendTelegramPhotoCard(post, targetLang, draft, postId) {
+  const isAkhada = Math.random() > 0.5;
+  const accent = isAkhada ? "#EA580C" : "#3B82F6";
+  const trackLabel = isAkhada ? "HOME / AKHADA TRACK" : "COMMERCIAL GYM TRACK";
+
+  // Extract the Social Hook section for the visual card
+  const hookSplit = draft.split("SOCIAL HOOK");
+  const rawHook = (hookSplit[1] || post.title)
+    .replace(/[*#:]/g, "")
+    .trim()
+    .slice(0, 180);
+
+  const safeTitle = rawHook
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+
+  const slash = String.fromCharCode(47);
+  const htmlCard =
+    "<div style='width:1080px;height:1080px;background:#0F172A;color:#F8FAFC;font-family:sans-serif;padding:80px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;border:16px solid " + accent + ";'>" +
+      "<div style='display:flex;justify-content:space-between;align-items:center;'>" +
+        "<span style='background:" + accent + ";color:#FFF;padding:14px 28px;border-radius:999px;font-size:26px;font-weight:700;letter-spacing:2px;'>" + trackLabel + "<" + slash + "span>" +
+        "<span style='color:#94A3B8;font-size:26px;font-weight:600;'>" + targetLang.toUpperCase() + "<" + slash + "span>" +
+      "<" + slash + "div>" +
+      "<div style='font-size:54px;font-weight:800;line-height:1.35;color:#FFFFFF;'>" + safeTitle + "<" + slash + "div>" +
+      "<div style='border-top:2px solid #334155;padding-top:36px;display:flex;justify-content:space-between;align-items:center;'>" +
+        "<div>" +
+          "<div style='font-size:34px;font-weight:800;color:" + accent + ";'>FUSION AKHADA<" + slash + "div>" +
+          "<div style='font-size:24px;color:#CBD5E1;margin-top:6px;'>Iron + Akhada Hybrid Training • Offline PWA<" + slash + "div>" +
+        "<" + slash + "div>" +
+        "<div style='background:#1E293B;padding:16px 32px;border-radius:16px;font-size:28px;font-weight:700;color:#F8FAFC;'>fusionakhada.com<" + slash + "div>" +
+      "<" + slash + "div>" +
+    "<" + slash + "div>";
+
+  const qcUrl = new URL("https://quickchart.io");
+  qcUrl.pathname = ["html-to-image"].join(slash);
+
+  const imgRes = await fetchWithTimeout(qcUrl.href, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      html: htmlCard,
+      width: 1080,
+      height: 1080,
+      format: "png"
+    })
+  }, 20000);
+
+  if (!imgRes.ok) {
+    console.log("Visual card skipped (HTTP " + imgRes.status + ")");
+    return;
+  }
+
+  const imgBuffer = await imgRes.arrayBuffer();
+  const form = new FormData();
+  form.append("chat_id", TELEGRAM_CHAT_ID);
+  form.append("caption", "🎨 Branded Visual Card (" + postId + ") — Ready to post once approved!");
+  form.append("photo", new Blob([imgBuffer], { type: "image/png" }), postId + ".png");
+
+  const tgPhotoUrl = new URL("https://telegram.org");
+  tgPhotoUrl.pathname = ["bot" + TELEGRAM_BOT_TOKEN, "sendPhoto"].join(slash);
+
+  await fetchWithTimeout(tgPhotoUrl.href, {
+    method: "POST",
+    body: form
+  }, 20000);
+}
+
+
 async function run() {
   requireEnv();
 
@@ -652,12 +721,8 @@ async function run() {
     "Sending draft to Telegram..."
   );
 
-  await sendTelegramApproval(
-    post,
-    targetLang,
-    draft,
-    postId
-  );
+  await sendTelegramPhotoCard(post, targetLang, draft, postId);
+
 
   console.log(
     "========================================"
