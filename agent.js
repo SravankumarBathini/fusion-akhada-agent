@@ -1,5 +1,7 @@
+
 const fs = require("fs");
 const { execFileSync } = require("child_process");
+
 const {
   GEMINI_API_KEY,
   TELEGRAM_BOT_TOKEN,
@@ -59,6 +61,10 @@ const EVERGREEN_TOPICS = [
     slug: "hybrid-training-recovery"
   }
 ];
+
+// --------------------------------------------------
+// ENVIRONMENT VALIDATION
+// --------------------------------------------------
 
 function requireEnv() {
   const required = {
@@ -153,7 +159,8 @@ async function fetchPullPushSubreddit(subreddit) {
   url.searchParams.set("sort", "desc");
   url.searchParams.set("sort_type", "score");
 
-  const thirtyDaysAgo = Math.floor(Date.now() / 1000) -
+  const thirtyDaysAgo =
+    Math.floor(Date.now() / 1000) -
     (30 * 24 * 60 * 60);
 
   url.searchParams.set("after", String(thirtyDaysAgo));
@@ -252,9 +259,7 @@ async function scoutReddit(seenUrls) {
     return candidates[0];
   }
 
-  // ------------------------------------------------
   // EVERGREEN FALLBACK
-  // ------------------------------------------------
 
   console.log(
     "No new Reddit submissions. Checking evergreen topics."
@@ -295,7 +300,78 @@ async function scoutReddit(seenUrls) {
 
 // --------------------------------------------------
 // GEMINI AI CONTENT GENERATION
+// 60 SECOND TIMEOUT + ONE FALLBACK ATTEMPT
 // --------------------------------------------------
+
+async function requestGeminiDraft(model, prompt) {
+  const apiUrl = new URL(
+    "https://generativelanguage.googleapis.com/v1beta/models/" +
+    encodeURIComponent(model) +
+    ":generateContent"
+  );
+
+  const res = await fetchWithTimeout(
+    apiUrl.href,
+    {
+      method: "POST",
+
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": GEMINI_API_KEY
+      },
+
+      body: JSON.stringify({
+        contents: [
+          {
+            role: "user",
+            parts: [
+              { text: prompt }
+            ]
+          }
+        ],
+
+        generationConfig: {
+          temperature: 0.7,
+          maxOutputTokens: 1200
+        }
+      })
+    },
+    60000
+  );
+
+  const data = await res.json();
+
+  if (!res.ok) {
+    const detail =
+      data?.error?.message || JSON.stringify(data);
+
+    const error = new Error(
+      "Gemini API HTTP " + res.status + ": " + detail
+    );
+
+    error.retryable =
+      res.status === 429 || res.status >= 500;
+
+    throw error;
+  }
+
+  const draft = data?.candidates?.[0]?.content?.parts
+    ?.map(part => part.text || "")
+    .join("")
+    .trim();
+
+  if (!draft) {
+    const error = new Error(
+      "Gemini returned no text. Response: " +
+      JSON.stringify(data)
+    );
+
+    error.retryable = true;
+    throw error;
+  }
+
+  return draft.slice(0, 2500);
+}
 
 async function generateDraft(post, targetLang) {
   const sourceContext = post.isEvergreen
@@ -344,65 +420,60 @@ async function generateDraft(post, targetLang) {
 
   ].join("\n");
 
-  const apiUrl = new URL(
-    "https://generativelanguage.googleapis.com/v1beta/models/" +
-    encodeURIComponent(GEMINI_MODEL) +
-    ":generateContent"
-  );
-
-  const res = await fetchWithTimeout(
-    apiUrl.href,
-    {
-      method: "POST",
-
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": GEMINI_API_KEY
-      },
-
-      body: JSON.stringify({
-        contents: [
-          {
-            role: "user",
-            parts: [
-              { text: prompt }
-            ]
-          }
-        ],
-
-        generationConfig: {
-          temperature: 0.7,
-          maxOutputTokens: 1200
-        }
-      })
-    },
-    30000
-  );
-
-  const data = await res.json();
-
-  if (!res.ok) {
-    const detail =
-      data?.error?.message || JSON.stringify(data);
-
-    throw new Error(
-      "Gemini API HTTP " + res.status + ": " + detail
+  try {
+    console.log(
+      "Requesting Gemini draft with " +
+      GEMINI_MODEL + " (60-second timeout)..."
     );
-  }
 
-  const draft = data?.candidates?.[0]?.content?.parts
-    ?.map(part => part.text || "")
-    .join("")
-    .trim();
-
-  if (!draft) {
-    throw new Error(
-      "Gemini returned no text. Response: " +
-      JSON.stringify(data)
+    return await requestGeminiDraft(
+      GEMINI_MODEL,
+      prompt
     );
-  }
 
-  return draft.slice(0, 2500);
+  } catch (primaryError) {
+
+    const isTimeoutOrNetworkError =
+      primaryError.name === "TimeoutError" ||
+      primaryError.name === "AbortError" ||
+      primaryError instanceof TypeError;
+
+    if (
+      !primaryError.retryable &&
+      !isTimeoutOrNetworkError
+    ) {
+      throw primaryError;
+    }
+
+    const fallbackModel = "gemini-2.5-flash";
+
+    if (GEMINI_MODEL === fallbackModel) {
+      throw primaryError;
+    }
+
+    console.log(
+      "Primary Gemini request failed (" +
+      primaryError.message +
+      "). Retrying once with " +
+      fallbackModel + "."
+    );
+
+    try {
+      return await requestGeminiDraft(
+        fallbackModel,
+        prompt
+      );
+
+    } catch (fallbackError) {
+
+      throw new Error(
+        "Gemini primary model failed: " +
+        primaryError.message +
+        " | Fallback model failed: " +
+        fallbackError.message
+      );
+    }
+  }
 }
 
 // --------------------------------------------------
@@ -465,7 +536,8 @@ async function logToSheet(entry) {
 }
 
 // --------------------------------------------------
-// TELEGRAM: SEND APPROVAL MESSAGE
+// TELEGRAM: TEXT APPROVAL MESSAGE
+// Retained for optional future use
 // --------------------------------------------------
 
 async function sendTelegramApproval(
@@ -541,15 +613,28 @@ async function sendTelegramApproval(
 }
 
 // --------------------------------------------------
-// MAIN EXECUTION
+// BRANDED 1080x1080 PNG CARD + TELEGRAM PHOTO
+// WITH APPROVE / REJECT BUTTONS
 // --------------------------------------------------
 
-async function sendTelegramPhotoCard(post, targetLang, draft, postId) {
+async function sendTelegramPhotoCard(
+  post,
+  targetLang,
+  draft,
+  postId
+) {
   const isAkhada = Math.random() > 0.5;
-  const accent = isAkhada ? "#EA580C" : "#3B82F6";
-  const trackLabel = isAkhada ? "HOME / AKHADA TRACK" : "COMMERCIAL GYM TRACK";
+
+  const accent = isAkhada
+    ? "#EA580C"
+    : "#3B82F6";
+
+  const trackLabel = isAkhada
+    ? "HOME / AKHADA TRACK"
+    : "COMMERCIAL GYM TRACK";
 
   const hookSplit = draft.split("SOCIAL HOOK");
+
   const rawHook = (hookSplit[1] || post.title)
     .replace(/[*#:]/g, "")
     .trim()
@@ -561,52 +646,178 @@ async function sendTelegramPhotoCard(post, targetLang, draft, postId) {
     .replace(/>/g, "&gt;");
 
   const slash = String.fromCharCode(47);
+
   const htmlCard =
     "<!DOCTYPE html><html><head><meta charset='utf-8'><style>" +
+
     "body{margin:0;width:1080px;height:1080px;background:#0F172A;color:#F8FAFC;font-family:'Noto Sans','Noto Sans Devanagari','Noto Sans Kannada','Noto Sans Telugu','Noto Sans Tamil',sans-serif;padding:80px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;border:16px solid " + accent + ";}" +
+
     "<" + slash + "style><" + slash + "head><body>" +
+
       "<div style='display:flex;justify-content:space-between;align-items:center;'>" +
+
         "<span style='background:" + accent + ";color:#FFF;padding:14px 28px;border-radius:999px;font-size:26px;font-weight:700;letter-spacing:2px;'>" + trackLabel + "<" + slash + "span>" +
+
         "<span style='color:#94A3B8;font-size:26px;font-weight:600;'>" + targetLang.toUpperCase() + "<" + slash + "span>" +
+
       "<" + slash + "div>" +
+
       "<div style='font-size:52px;font-weight:800;line-height:1.35;color:#FFFFFF;'>" + safeTitle + "<" + slash + "div>" +
+
       "<div style='border-top:2px solid #334155;padding-top:36px;display:flex;justify-content:space-between;align-items:center;'>" +
+
         "<div>" +
+
           "<div style='font-size:34px;font-weight:800;color:" + accent + ";'>FUSION AKHADA<" + slash + "div>" +
+
           "<div style='font-size:24px;color:#CBD5E1;margin-top:6px;'>Iron + Akhada Hybrid Training • Offline PWA<" + slash + "div>" +
+
         "<" + slash + "div>" +
+
         "<div style='background:#1E293B;padding:16px 32px;border-radius:16px;font-size:28px;font-weight:700;color:#F8FAFC;'>fusionakhada.com<" + slash + "div>" +
+
       "<" + slash + "div>" +
+
     "<" + slash + "body><" + slash + "html>";
 
-  fs.writeFileSync("card.html", htmlCard);
+  const cardHtmlPath =
+    process.cwd() + slash + "card.html";
+
+  const cardImagePath =
+    process.cwd() + slash + "card.png";
+
+  fs.writeFileSync(
+    cardHtmlPath,
+    htmlCard,
+    "utf8"
+  );
+
+  console.log(
+    "Rendering 1080x1080 branded card..."
+  );
 
   execFileSync("google-chrome", [
     "--headless=new",
     "--no-sandbox",
     "--disable-gpu",
-    "--window-size=1080,1080",
     "--hide-scrollbars",
-    "--screenshot=card.png",
-    "file://" + process.cwd() + slash + "card.html"
-  ]);
+    "--window-size=1080,1080",
+    "--screenshot=" + cardImagePath,
+    "file://" + cardHtmlPath
+  ], {
+    stdio: "inherit"
+  });
 
-    const tgPhotoUrl = new URL("https://telegram.org");
-  tgPhotoUrl.pathname = ["bot" + TELEGRAM_BOT_TOKEN, "sendPhoto"].join(slash);
+  // Verify generated PNG
+
+  if (!fs.existsSync(cardImagePath)) {
+    throw new Error(
+      "Card rendering failed: card.png was not created."
+    );
+  }
+
+  const imageStats = fs.statSync(cardImagePath);
+
+  if (imageStats.size === 0) {
+    throw new Error(
+      "Card rendering failed: card.png is empty."
+    );
+  }
+
+  console.log(
+    "Card rendered successfully (" +
+    imageStats.size + " bytes)."
+  );
+
+  // Correct Telegram API endpoint
+
+  const tgPhotoUrl = new URL(
+    "https://api.telegram.org"
+  );
+
+  tgPhotoUrl.pathname = [
+    "bot" + TELEGRAM_BOT_TOKEN,
+    "sendPhoto"
+  ].join(slash);
+
+  const caption = [
+    "🎨 Fusion Akhada — Branded Visual Draft",
+    "Topic: " + post.title,
+    "Language: " + targetLang,
+    "Post ID: " + postId,
+    "Review the draft before publishing."
+  ].join("\n").slice(0, 1024);
+
+  // Attach approval buttons to the PHOTO itself
+
+  const replyMarkup = JSON.stringify({
+    inline_keyboard: [
+      [
+        {
+          text: "✅ Approve",
+          callback_data: "approve_" + postId
+        },
+        {
+          text: "❌ Reject",
+          callback_data: "reject_" + postId
+        }
+      ]
+    ]
+  });
+
+  console.log(
+    "Uploading card to Telegram with approval buttons..."
+  );
 
   const tgOut = execFileSync("curl", [
-    "-s",
+    "--silent",
+    "--show-error",
+    "--fail-with-body",
+
     "-F", "chat_id=" + TELEGRAM_CHAT_ID,
-    "-F", "caption=🎨 Branded Visual Card (" + postId + ") — Ready to post once approved!",
-    "-F", "photo=@card.png",
+
+    "-F", "caption=" + caption,
+
+    "-F", "reply_markup=" + replyMarkup,
+
+    "-F", "photo=@" + cardImagePath,
+
     tgPhotoUrl.href
-  ], { encoding: "utf8" });
 
-  console.log("Telegram photo response:", tgOut);
+  ], {
+    encoding: "utf8"
+  });
 
+  let telegramResult;
+
+  try {
+    telegramResult = JSON.parse(tgOut);
+
+  } catch (error) {
+    throw new Error(
+      "Telegram returned a non-JSON response for sendPhoto: " +
+      tgOut
+    );
+  }
+
+  if (!telegramResult.ok) {
+    throw new Error(
+      "Telegram sendPhoto failed: " +
+      JSON.stringify(telegramResult)
+    );
+  }
+
+  console.log(
+    "Telegram photo delivered successfully. Message ID: " +
+    telegramResult.result.message_id
+  );
+
+  return telegramResult.result;
 }
 
-
+// --------------------------------------------------
+// MAIN EXECUTION
+// --------------------------------------------------
 
 async function run() {
   requireEnv();
@@ -623,7 +834,9 @@ async function run() {
     "========================================"
   );
 
-  console.log("Gemini model:", GEMINI_MODEL);
+  console.log(
+    "Gemini model:", GEMINI_MODEL
+  );
 
   // Step 1: Read previous posts
 
@@ -711,21 +924,26 @@ async function run() {
     "Google Sheets logging successful."
   );
 
-  // Step 7: Send Telegram approval message
+  // Step 7: Render and send branded card
+  // Approval buttons are attached to the photo.
 
   console.log(
-    "Sending draft to Telegram..."
+    "Sending branded card to Telegram..."
   );
 
-  await sendTelegramPhotoCard(post, targetLang, draft, postId);
-
+  await sendTelegramPhotoCard(
+    post,
+    targetLang,
+    draft,
+    postId
+  );
 
   console.log(
     "========================================"
   );
 
   console.log(
-    "SUCCESS: Draft sent to Telegram."
+    "SUCCESS: Branded card and approval buttons sent to Telegram."
   );
 
   console.log(
