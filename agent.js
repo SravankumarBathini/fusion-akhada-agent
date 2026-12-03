@@ -331,7 +331,7 @@ async function generateDraft(post, targetLang) {
 
     "1. REDDIT COMMENT: Directly address the discussion with practical, specific value. Mention Fusion Akhada only if relevant.",
 
-    "2. SOCIAL HOOK: A punchy Instagram Reel / X opening in " + targetLang + ". Keep common fitness terms clear and natural for Indian lifters.",
+    "2. SOCIAL HOOK: A complete, punchy 2-line Instagram Reel / X opening in " + targetLang + ". Use native script for regional languages (e.g. Devanagari for Hindi/Marathi, Kannada script for Kannada, Telugu script for Telugu, Tamil script for Tamil, etc.) and keep gym terms natural.",
 
     "",
 
@@ -339,7 +339,7 @@ async function generateDraft(post, targetLang) {
 
     "Return clean headers: REDDIT COMMENT and SOCIAL HOOK.",
 
-    "Keep the combined response under 1,200 characters."
+    "Keep the Reddit comment under 650 characters and the combined response under 1,400 characters. Finish every sentence completely."
 
   ].join("\n");
 
@@ -371,7 +371,7 @@ async function generateDraft(post, targetLang) {
 
         generationConfig: {
           temperature: 0.7,
-          maxOutputTokens: 700
+          maxOutputTokens: 1200
         }
       })
     },
@@ -401,7 +401,7 @@ async function generateDraft(post, targetLang) {
     );
   }
 
-  return draft.slice(0, 1200);
+  return draft.slice(0, 2500);
 }
 
 // --------------------------------------------------
