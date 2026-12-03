@@ -1,184 +1,690 @@
+
 const {
   GEMINI_API_KEY,
   TELEGRAM_BOT_TOKEN,
   TELEGRAM_CHAT_ID,
   SHEET_WEBHOOK_URL,
-  SHEET_SECRET_TOKEN
+  SHEET_SECRET_TOKEN,
+  GEMINI_MODEL = "gemini-3.1-flash-lite"
 } = process.env;
 
-const LANGUAGES = ["English", "Hinglish", "Hindi", "Marathi", "Telugu", "Tamil"];
+const LANGUAGES = [
+  "English",
+  "Hinglish",
+  "Hindi",
+  "Marathi",
+  "Telugu",
+  "Tamil",
+  "Kannada",
+  "Bengali",
+  "Gujarati"
+];
+
+const EVERGREEN_TOPICS = [
+  {
+    subreddit: "FusionAkhada",
+    title: "How can I combine gym strength training with traditional Indian exercises?",
+    body: "A practical discussion about combining progressive overload with Dands, Baithaks, Gada and Mudgar without overloading recovery.",
+    slug: "gym-and-akhada-hybrid-training"
+  },
+  {
+    subreddit: "FusionAkhada",
+    title: "What is a realistic home workout plan with limited equipment?",
+    body: "A discussion about building a balanced strength routine with dumbbells, bodyweight movements and traditional Akhada exercises.",
+    slug: "limited-equipment-home-workout"
+  },
+  {
+    subreddit: "FusionAkhada",
+    title: "How do you stay consistent with training when work gets busy?",
+    body: "A discussion about shorter sessions, planned rest days, habit formation and sustainable training consistency.",
+    slug: "consistent-training-busy-schedule"
+  },
+  {
+    subreddit: "FusionAkhada",
+    title: "How should beginners progress with Dands and Baithaks?",
+    body: "A discussion about sensible progressions, technique, volume management and recovery for traditional bodyweight training.",
+    slug: "dands-baithaks-progression"
+  },
+  {
+    subreddit: "FusionAkhada",
+    title: "How do you adapt a workout when gym equipment is occupied?",
+    body: "A discussion about choosing equivalent movement patterns and practical substitutions when machines or benches are unavailable.",
+    slug: "busy-gym-exercise-substitutions"
+  },
+  {
+    subreddit: "FusionAkhada",
+    title: "How much recovery do you need when mixing strength and conditioning?",
+    body: "A discussion about managing training volume, fatigue, rest days and progression across a hybrid fitness routine.",
+    slug: "hybrid-training-recovery"
+  }
+];
+
+function requireEnv() {
+  const required = {
+    GEMINI_API_KEY,
+    TELEGRAM_BOT_TOKEN,
+    TELEGRAM_CHAT_ID,
+    SHEET_WEBHOOK_URL,
+    SHEET_SECRET_TOKEN
+  };
+
+  const missing = Object.entries(required)
+    .filter(([, value]) => !value)
+    .map(([name]) => name);
+
+  if (missing.length) {
+    throw new Error(
+      "Missing required environment variables: " + missing.join(", ")
+    );
+  }
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+  return fetch(url, {
+    ...options,
+    signal: AbortSignal.timeout(timeoutMs)
+  });
+}
+
+// --------------------------------------------------
+// GOOGLE SHEETS: READ PREVIOUSLY PROCESSED URLS
+// --------------------------------------------------
 
 async function getSeenUrls() {
-  const res = await fetch(SHEET_WEBHOOK_URL + "?token=" + encodeURIComponent(SHEET_SECRET_TOKEN));
+  const url = new URL(SHEET_WEBHOOK_URL);
+  url.searchParams.set("token", SHEET_SECRET_TOKEN);
+
+  const res = await fetchWithTimeout(url.href);
+
+  if (!res.ok) {
+    throw new Error(
+      "Google Sheets read failed with HTTP " + res.status
+    );
+  }
+
   const rows = await res.json();
-  if (!Array.isArray(rows)) return new Set();
-  return new Set(rows.slice(1).map(row => row[1]).filter(Boolean));
+
+  if (!Array.isArray(rows)) {
+    throw new Error(
+      "Google Sheets returned an unexpected format."
+    );
+  }
+
+  return new Set(
+    rows
+      .slice(1)
+      .map(row => Array.isArray(row) ? row[1] : "")
+      .filter(Boolean)
+      .map(value => String(value).trim())
+  );
 }
 
-function decodeHtml(str) {
-  return str
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/<[^>]*>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+// --------------------------------------------------
+// REDDIT SCOUTING
+// --------------------------------------------------
+
+function makeRedditUrl(item) {
+  if (
+    item.full_link &&
+    item.full_link.startsWith("https://")
+  ) {
+    return item.full_link;
+  }
+
+  if (item.permalink) {
+    return "https://www.reddit.com" + item.permalink;
+  }
+
+  if (item.id) {
+    return "https://www.reddit.com/comments/" + item.id + "/";
+  }
+
+  return "";
 }
 
-function extractTag(block, tag) {
-  const openTag = "<" + tag + ">";
-  const closeTag = "<" + String.fromCharCode(47) + tag + ">";
-  const start = block.indexOf(openTag);
-  if (start === -1) return "";
-  const end = block.indexOf(closeTag, start + openTag.length);
-  if (end === -1) return "";
-  return block.slice(start + openTag.length, end);
+async function fetchPullPushSubreddit(subreddit) {
+  const url = new URL(
+    "https://api.pullpush.io/reddit/search/submission/"
+  );
+
+  url.searchParams.set("subreddit", subreddit);
+  url.searchParams.set("size", "25");
+  url.searchParams.set("sort", "desc");
+  url.searchParams.set("sort_type", "score");
+
+  const thirtyDaysAgo = Math.floor(Date.now() / 1000) -
+    (30 * 24 * 60 * 60);
+
+  url.searchParams.set("after", String(thirtyDaysAgo));
+
+  const res = await fetchWithTimeout(url.href, {
+    headers: {
+      "Accept": "application/json",
+      "User-Agent": "FusionAkhadaMarketingAgent/1.0"
+    }
+  });
+
+  if (!res.ok) {
+    throw new Error(
+      "PullPush returned HTTP " + res.status +
+      " for r/" + subreddit
+    );
+  }
+
+  const payload = await res.json();
+
+  if (!Array.isArray(payload.data)) {
+    throw new Error(
+      "Unexpected PullPush response for r/" + subreddit
+    );
+  }
+
+  return payload.data;
 }
 
 async function scoutReddit(seenUrls) {
-  const queries = [
-    "site:reddit.com Fitness_India",
-    "site:reddit.com homegym",
-    "Indian gym workout tips fitness"
+  const subreddits = [
+    "Fitness_India",
+    "homegym"
   ];
 
-  for (const q of queries) {
-    const u = new URL("https://google.com");
-    u.pathname = ["rss", "search"].join(String.fromCharCode(47));
-    u.searchParams.set("q", q);
-    u.searchParams.set("hl", "en-IN");
-    u.searchParams.set("gl", "IN");
-    u.searchParams.set("ceid", "IN:en");
+  const candidates = [];
 
-    const res = await fetch(u.href, {
-      headers: { "User-Agent": "Mozilla/5.0" }
-    });
-    const xml = await res.text();
-    const items = xml.split("<item>").slice(1);
+  for (const subreddit of subreddits) {
+    try {
+      const items = await fetchPullPushSubreddit(subreddit);
 
-    for (const item of items) {
-      const title = decodeHtml(extractTag(item, "title"));
-      const url = extractTag(item, "link").trim();
-      const rawDesc = extractTag(item, "description");
-      const body = rawDesc ? decodeHtml(rawDesc).slice(0, 800) : title;
+      console.log(
+        "Fetched " + items.length +
+        " submissions from r/" + subreddit
+      );
 
-      if (title && url && !seenUrls.has(url)) {
-        const sub = q.includes("Fitness_India")
-          ? "Fitness_India"
-          : q.includes("homegym")
-          ? "homegym"
-          : "IndianFitness";
-        return { subreddit: sub, title, body, url };
+      for (const item of items) {
+        const title = String(item.title || "").trim();
+        const url = makeRedditUrl(item);
+
+        const body = String(
+          item.selftext || ""
+        ).trim().slice(0, 1000);
+
+        const score = Number(item.score || 0);
+
+        if (!title || !url || seenUrls.has(url)) {
+          continue;
+        }
+
+        if (item.is_self === false && !body) {
+          continue;
+        }
+
+        if (item.removed_by_category || item.deleted) {
+          continue;
+        }
+
+        candidates.push({
+          subreddit,
+          title,
+          body: body || title,
+          url,
+          score,
+          createdUtc: Number(item.created_utc || 0),
+          isEvergreen: false
+        });
       }
+
+    } catch (error) {
+      console.log(
+        "Reddit scout warning: " + error.message
+      );
     }
   }
+
+  candidates.sort((a, b) => {
+    if (b.score !== a.score) {
+      return b.score - a.score;
+    }
+
+    return b.createdUtc - a.createdUtc;
+  });
+
+  if (candidates.length > 0) {
+    return candidates[0];
+  }
+
+  // ------------------------------------------------
+  // EVERGREEN FALLBACK
+  // ------------------------------------------------
+
+  console.log(
+    "No new Reddit submissions. Checking evergreen topics."
+  );
+
+  const startIndex =
+    Math.floor(Date.now() / 86400000) %
+    EVERGREEN_TOPICS.length;
+
+  for (
+    let offset = 0;
+    offset < EVERGREEN_TOPICS.length;
+    offset++
+  ) {
+    const topic =
+      EVERGREEN_TOPICS[
+        (startIndex + offset) % EVERGREEN_TOPICS.length
+      ];
+
+    const url =
+      "evergreen://fusionakhada/" + topic.slug;
+
+    if (!seenUrls.has(url)) {
+      return {
+        subreddit: topic.subreddit,
+        title: topic.title,
+        body: topic.body,
+        url,
+        score: 0,
+        createdUtc: 0,
+        isEvergreen: true
+      };
+    }
+  }
+
   return null;
 }
 
+// --------------------------------------------------
+// GEMINI AI CONTENT GENERATION
+// --------------------------------------------------
+
 async function generateDraft(post, targetLang) {
-  const prompt =
-    "You are the marketing & community strategist for Fusion Akhada (fusionakhada.com), a free offline-capable PWA combining modern commercial gym training (barbells, dumbbells, cables, machines) with traditional Indian Akhada training (Gada, Mudgar, Dands, Baithaks, Surya Namaskar).\n" +
-    "Killer features: 1-Tap Busy Gym Machine Swap, Copy Set #1 & Barbell Plate Calculator, Zero-Clutter Home Gear Filter, Iron + Akhada Hybrid Splits, Protected Rest Days for 30-Day Sankalp Streak, Pahalwan Rank Cards, and 9 Indian languages.\n\n" +
-    "Trending post on r/" + post.subreddit + ":\n" +
-    'Title: "' + post.title + '"\n' +
-    'Context: "' + post.body + '"\n\n' +
-    "Write two short, high-value, non-spammy drafts:\n" +
-    "1. A genuinely helpful Reddit comment answering their pain point first, naturally mentioning how Fusion Akhada solves it if relevant.\n" +
-    "2. A punchy Instagram Reel / X hook inspired by this topic in " + targetLang + " (keep fitness terms clear and relatable for Indian lifters).\n\n" +
-    "Format cleanly with clear headers. Keep total length under 1,200 characters.";
+  const sourceContext = post.isEvergreen
+    ? "Evergreen topic prompt (not a live Reddit post)."
+    : "Public discussion from r/" + post.subreddit + ".";
 
-  const apiUrl = new URL("https://googleapis.com");
-  apiUrl.pathname = ["v1beta", "models", "gemini-2.5-flash:generateContent"].join(String.fromCharCode(47));
-  apiUrl.searchParams.set("key", GEMINI_API_KEY);
+  const prompt = [
+    "You are the marketing and community strategist for Fusion Akhada (https://fusionakhada.com).",
 
-  const res = await fetch(apiUrl.href, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }]
-    })
-  });
+    "Fusion Akhada is a free, offline-capable PWA combining modern gym training with traditional Indian Akhada training such as Gada, Mudgar, Dands, Baithaks and Surya Namaskar.",
+
+    "Relevant product features include busy-gym machine substitutions, workout and plate calculators, home-equipment filters, hybrid training splits, planned rest days, progress/rank cards and support for Indian languages.",
+
+    "",
+
+    "COMMUNITY RULES:",
+
+    "- Help the person first. Do not force a product mention.",
+    "- Never pretend to be an unaffiliated customer or claim personal experience.",
+    "- Mention Fusion Akhada only when it genuinely fits the discussion, and be transparent that it is the product we represent.",
+    "- Do not make medical claims, promise results, or give unsafe training advice.",
+    "- Do not ask readers to upvote, click, or sign up.",
+
+    "",
+
+    sourceContext,
+
+    "Topic: " + post.title,
+    "Context: " + post.body,
+
+    "",
+
+    "Create two concise drafts:",
+
+    "1. REDDIT COMMENT: Directly address the discussion with practical, specific value. Mention Fusion Akhada only if relevant.",
+
+    "2. SOCIAL HOOK: A punchy Instagram Reel / X opening in " + targetLang + ". Keep common fitness terms clear and natural for Indian lifters.",
+
+    "",
+
+    "Use the requested language for the social hook. The Reddit comment should use the language most appropriate to the source discussion.",
+
+    "Return clean headers: REDDIT COMMENT and SOCIAL HOOK.",
+
+    "Keep the combined response under 1,200 characters."
+
+  ].join("\n");
+
+  const apiUrl = new URL(
+    "https://generativelanguage.googleapis.com/v1beta/models/" +
+    encodeURIComponent(GEMINI_MODEL) +
+    ":generateContent"
+  );
+
+  const res = await fetchWithTimeout(
+    apiUrl.href,
+    {
+      method: "POST",
+
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": GEMINI_API_KEY
+      },
+
+      body: JSON.stringify({
+        contents: [
+          {
+            role: "user",
+            parts: [
+              { text: prompt }
+            ]
+          }
+        ],
+
+        generationConfig: {
+          temperature: 0.7,
+          maxOutputTokens: 700
+        }
+      })
+    },
+    30000
+  );
+
   const data = await res.json();
-  if (!data?.candidates?.[0]?.content?.parts?.[0]?.text) {
-    console.log("Gemini raw response:", JSON.stringify(data));
-    return "Draft generation failed.";
+
+  if (!res.ok) {
+    const detail =
+      data?.error?.message || JSON.stringify(data);
+
+    throw new Error(
+      "Gemini API HTTP " + res.status + ": " + detail
+    );
   }
-  return data.candidates[0].content.parts[0].text;
+
+  const draft = data?.candidates?.[0]?.content?.parts
+    ?.map(part => part.text || "")
+    .join("")
+    .trim();
+
+  if (!draft) {
+    throw new Error(
+      "Gemini returned no text. Response: " +
+      JSON.stringify(data)
+    );
+  }
+
+  return draft.slice(0, 1200);
 }
+
+// --------------------------------------------------
+// GOOGLE SHEETS: SAVE GENERATED CONTENT
+// --------------------------------------------------
 
 async function logToSheet(entry) {
-  await fetch(SHEET_WEBHOOK_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      token: SHEET_SECRET_TOKEN,
-      action: "append",
-      ...entry
-    })
-  });
-}
+  const res = await fetchWithTimeout(
+    SHEET_WEBHOOK_URL,
+    {
+      method: "POST",
 
-async function sendTelegramApproval(post, targetLang, draft, postId) {
-  const message =
-    "🏋️ Fusion Akhada New Draft\n" +
-    "📌 Source: r/" + post.subreddit + "\n" +
-    "🌐 Hook Language: " + targetLang + "\n" +
-    "🔗 " + post.url + "\n\n" +
-    draft;
+      headers: {
+        "Content-Type": "application/json"
+      },
 
-  const tgUrl = new URL("https://telegram.org");
-  tgUrl.pathname = ["bot" + TELEGRAM_BOT_TOKEN, "sendMessage"].join(String.fromCharCode(47));
+      body: JSON.stringify({
+        token: SHEET_SECRET_TOKEN,
+        action: "append",
+        ...entry
+      })
+    }
+  );
 
-  const res = await fetch(tgUrl.href, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      chat_id: TELEGRAM_CHAT_ID,
-      text: message.slice(0, 4000),
-      reply_markup: {
-        inline_keyboard: [[
-          { text: "✅ Approve", callback_data: "approve_" + postId },
-          { text: "❌ Reject", callback_data: "reject_" + postId }
-        ]]
+  const responseText = await res.text();
+
+  if (!res.ok) {
+    throw new Error(
+      "Google Sheets append failed with HTTP " +
+      res.status + ": " + responseText
+    );
+  }
+
+  if (responseText) {
+    try {
+      const result = JSON.parse(responseText);
+
+      if (
+        result.success === false ||
+        result.ok === false
+      ) {
+        throw new Error(
+          "Google Sheets rejected the append: " +
+          responseText
+        );
       }
-    })
-  });
-  const tgData = await res.json();
-  if (!tgData.ok) {
-    console.log("Telegram error:", JSON.stringify(tgData));
+
+    } catch (error) {
+      if (
+        error.message.startsWith(
+          "Google Sheets rejected"
+        )
+      ) {
+        throw error;
+      }
+
+      // Apps Script may return plain text.
+    }
   }
 }
 
+// --------------------------------------------------
+// TELEGRAM: SEND APPROVAL MESSAGE
+// --------------------------------------------------
+
+async function sendTelegramApproval(
+  post,
+  targetLang,
+  draft,
+  postId
+) {
+  const sourceLine = post.isEvergreen
+    ? "📌 Source: Evergreen topic (not a live Reddit thread)"
+    : "📌 Source: r/" + post.subreddit +
+      "\n🔗 " + post.url;
+
+  const message = [
+    "🏋️ Fusion Akhada — New Draft",
+    sourceLine,
+    "🌐 Hook language: " + targetLang,
+    "📝 Topic: " + post.title,
+    "",
+    draft,
+    "",
+    "Review the draft before publishing."
+  ].join("\n");
+
+  const telegramUrl = new URL(
+    "https://api.telegram.org/bot" +
+    TELEGRAM_BOT_TOKEN +
+    "/sendMessage"
+  );
+
+  const res = await fetchWithTimeout(
+    telegramUrl.href,
+    {
+      method: "POST",
+
+      headers: {
+        "Content-Type": "application/json"
+      },
+
+      body: JSON.stringify({
+        chat_id: TELEGRAM_CHAT_ID,
+
+        text: message.slice(0, 4000),
+
+        reply_markup: {
+          inline_keyboard: [
+            [
+              {
+                text: "✅ Approve",
+                callback_data: "approve_" + postId
+              },
+              {
+                text: "❌ Reject",
+                callback_data: "reject_" + postId
+              }
+            ]
+          ]
+        }
+      })
+    }
+  );
+
+  const result = await res.json();
+
+  if (!res.ok || !result.ok) {
+    throw new Error(
+      "Telegram sendMessage failed: " +
+      JSON.stringify(result)
+    );
+  }
+
+  return result.result;
+}
+
+// --------------------------------------------------
+// MAIN EXECUTION
+// --------------------------------------------------
+
 async function run() {
+  requireEnv();
+
+  console.log(
+    "========================================"
+  );
+
+  console.log(
+    "FUSION AKHADA MARKETING AGENT"
+  );
+
+  console.log(
+    "========================================"
+  );
+
+  console.log("Gemini model:", GEMINI_MODEL);
+
+  // Step 1: Read previous posts
+
   const seenUrls = await getSeenUrls();
+
+  console.log(
+    "Previously logged source URLs:",
+    seenUrls.size
+  );
+
+  // Step 2: Find a new Reddit topic
+
   const post = await scoutReddit(seenUrls);
+
   if (!post) {
-    console.log("No new trending threads found right now.");
+    console.log(
+      "No unseen Reddit or evergreen topics remain."
+    );
+
     return;
   }
 
-  console.log("Found thread:", post.title);
-  const targetLang = LANGUAGES[Math.floor(Math.random() * LANGUAGES.length)];
+  console.log(
+    "Selected topic:",
+    post.title
+  );
+
+  console.log(
+    "Topic type:",
+    post.isEvergreen ? "Evergreen" : "Reddit"
+  );
+
+  // Step 3: Select target language
+
+  const targetLang =
+    LANGUAGES[
+      Math.floor(Math.random() * LANGUAGES.length)
+    ];
+
+  console.log(
+    "Selected language:",
+    targetLang
+  );
+
+  // Step 4: Generate unique post ID
+
   const postId = "FA_" + Date.now();
-  const draft = await generateDraft(post, targetLang);
+
+  // Step 5: Generate Gemini drafts
+
+  console.log(
+    "Generating content using Gemini..."
+  );
+
+  const draft = await generateDraft(
+    post,
+    targetLang
+  );
+
+  console.log(
+    "Gemini content generated successfully."
+  );
+
+  // Step 6: Save content to Google Sheets
+
+  console.log(
+    "Saving draft to Google Sheets..."
+  );
 
   await logToSheet({
     source_url: post.url,
     topic_hook: post.title,
-    platform: "Reddit (r/" + post.subreddit + ") + IG/X",
+
+    platform: post.isEvergreen
+      ? "Evergreen + IG/X"
+      : "Reddit (r/" + post.subreddit + ") + IG/X",
+
     language: targetLang,
     draft_copy: draft,
     status: "Pending",
     post_id: postId
   });
 
-  await sendTelegramApproval(post, targetLang, draft, postId);
-  console.log("Sent draft " + postId + " to Telegram for approval.");
+  console.log(
+    "Google Sheets logging successful."
+  );
+
+  // Step 7: Send Telegram approval message
+
+  console.log(
+    "Sending draft to Telegram..."
+  );
+
+  await sendTelegramApproval(
+    post,
+    targetLang,
+    draft,
+    postId
+  );
+
+  console.log(
+    "========================================"
+  );
+
+  console.log(
+    "SUCCESS: Draft sent to Telegram."
+  );
+
+  console.log(
+    "Post ID:", postId
+  );
+
+  console.log(
+    "========================================"
+  );
 }
 
-run().catch(err => {
-  console.error(err);
+// --------------------------------------------------
+// START AGENT
+// --------------------------------------------------
+
+run().catch(error => {
+  console.error(
+    "FUSION AKHADA AGENT FAILED:",
+    error.message
+  );
+
   process.exit(1);
 });
