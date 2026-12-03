@@ -30,14 +30,20 @@ function decodeHtml(str) {
 
 async function scoutReddit(seenUrls) {
   const queries = [
-    "site:reddit.com+Fitness_India",
-    "site:reddit.com+homegym",
-    "Indian+gym+workout+tips+fitness"
+    "site:reddit.com Fitness_India",
+    "site:reddit.com homegym",
+    "Indian gym workout tips fitness"
   ];
 
   for (const q of queries) {
-    const feedUrl = "https://google.com" + q + "&hl=en-IN&gl=IN&ceid=IN:en";
-    const res = await fetch(feedUrl, {
+    const u = new URL("https://google.com");
+    u.pathname = ["rss", "search"].join("/");
+    u.searchParams.set("q", q);
+    u.searchParams.set("hl", "en-IN");
+    u.searchParams.set("gl", "IN");
+    u.searchParams.set("ceid", "IN:en");
+
+    const res = await fetch(u.href, {
       headers: { "User-Agent": "Mozilla/5.0" }
     });
     const xml = await res.text();
@@ -64,6 +70,7 @@ async function scoutReddit(seenUrls) {
   }
   return null;
 }
+
 
 async function generateDraft(post, targetLang) {
   const prompt =
