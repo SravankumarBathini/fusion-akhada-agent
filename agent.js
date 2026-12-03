@@ -29,24 +29,35 @@ function decodeHtml(str) {
 }
 
 async function scoutReddit(seenUrls) {
-  for (const sub of SUBREDDITS) {
-    const feedUrl = new URL(["r", sub, "hot.rss"].join("/"), "https://reddit.com").href + "?limit=15";
+  const queries = [
+    "site:reddit.com+Fitness_India",
+    "site:reddit.com+homegym",
+    "Indian+gym+workout+tips+fitness"
+  ];
+
+  for (const q of queries) {
+    const feedUrl = "https://google.com" + q + "&hl=en-IN&gl=IN&ceid=IN:en";
     const res = await fetch(feedUrl, {
-      headers: { "User-Agent": "Mozilla/5.0 (compatible; FusionAkhadaBot/1.0)" }
+      headers: { "User-Agent": "Mozilla/5.0" }
     });
     const xml = await res.text();
-    const entries = xml.split("<entry>").slice(1);
+    const items = xml.split("<item>").slice(1);
 
-    for (const entry of entries) {
-      const titleMatch = entry.match(/<title>([\s\S]*?)<\/title>/);
-      const linkMatch = entry.match(/<link href="([^"]+)"/);
-      const contentMatch = entry.match(/<content type="html">([\s\S]*?)<\/content>/);
+    for (const item of items) {
+      const titleMatch = item.match(/<title>([\s\S]*?)<\/title>/);
+      const linkMatch = item.match(/<link>([\s\S]*?)<\/link>/);
+      const descMatch = item.match(/<description>([\s\S]*?)<\/description>/);
 
       const title = titleMatch ? decodeHtml(titleMatch[1]) : "";
-      const url = linkMatch ? linkMatch[1] : "";
-      const body = contentMatch ? decodeHtml(contentMatch[1]).slice(0, 800) : "";
+      const url = linkMatch ? linkMatch[1].trim() : "";
+      const body = descMatch ? decodeHtml(descMatch[1]).slice(0, 800) : title;
 
-      if (title && url && !seenUrls.has(url) && body.length > 50) {
+      if (title && url && !seenUrls.has(url)) {
+        const sub = q.includes("Fitness_India")
+          ? "Fitness_India"
+          : q.includes("homegym")
+          ? "homegym"
+          : "IndianFitness";
         return { subreddit: sub, title, body, url };
       }
     }
