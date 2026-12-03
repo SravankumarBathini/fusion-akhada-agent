@@ -6,7 +6,6 @@ const {
   SHEET_SECRET_TOKEN
 } = process.env;
 
-const SUBREDDITS = ["Fitness_India", "homegym"];
 const LANGUAGES = ["English", "Hinglish", "Hindi", "Marathi", "Telugu", "Tamil"];
 
 async function getSeenUrls() {
@@ -28,6 +27,16 @@ function decodeHtml(str) {
     .trim();
 }
 
+function extractTag(block, tag) {
+  const openTag = "<" + tag + ">";
+  const closeTag = "<" + String.fromCharCode(47) + tag + ">";
+  const start = block.indexOf(openTag);
+  if (start === -1) return "";
+  const end = block.indexOf(closeTag, start + openTag.length);
+  if (end === -1) return "";
+  return block.slice(start + openTag.length, end);
+}
+
 async function scoutReddit(seenUrls) {
   const queries = [
     "site:reddit.com Fitness_India",
@@ -37,7 +46,7 @@ async function scoutReddit(seenUrls) {
 
   for (const q of queries) {
     const u = new URL("https://google.com");
-    u.pathname = ["rss", "search"].join("/");
+    u.pathname = ["rss", "search"].join(String.fromCharCode(47));
     u.searchParams.set("q", q);
     u.searchParams.set("hl", "en-IN");
     u.searchParams.set("gl", "IN");
@@ -50,13 +59,10 @@ async function scoutReddit(seenUrls) {
     const items = xml.split("<item>").slice(1);
 
     for (const item of items) {
-      const titleMatch = item.match(/<title>([\s\S]*?)<\/title>/);
-      const linkMatch = item.match(/<link>([\s\S]*?)<\/link>/);
-      const descMatch = item.match(/<description>([\s\S]*?)<\/description>/);
-
-      const title = titleMatch ? decodeHtml(titleMatch[1]) : "";
-      const url = linkMatch ? linkMatch[1].trim() : "";
-      const body = descMatch ? decodeHtml(descMatch[1]).slice(0, 800) : title;
+      const title = decodeHtml(extractTag(item, "title"));
+      const url = extractTag(item, "link").trim();
+      const rawDesc = extractTag(item, "description");
+      const body = rawDesc ? decodeHtml(rawDesc).slice(0, 800) : title;
 
       if (title && url && !seenUrls.has(url)) {
         const sub = q.includes("Fitness_India")
@@ -71,7 +77,6 @@ async function scoutReddit(seenUrls) {
   return null;
 }
 
-
 async function generateDraft(post, targetLang) {
   const prompt =
     "You are the marketing & community strategist for Fusion Akhada (fusionakhada.com), a free offline-capable PWA combining modern commercial gym training (barbells, dumbbells, cables, machines) with traditional Indian Akhada training (Gada, Mudgar, Dands, Baithaks, Surya Namaskar).\n" +
@@ -84,8 +89,11 @@ async function generateDraft(post, targetLang) {
     "2. A punchy Instagram Reel / X hook inspired by this topic in " + targetLang + " (keep fitness terms clear and relatable for Indian lifters).\n\n" +
     "Format cleanly with clear headers. Keep total length under 1,200 characters.";
 
-  const apiUrl = "https://googleapis.com" + GEMINI_API_KEY;
-  const res = await fetch(apiUrl, {
+  const apiUrl = new URL("https://googleapis.com");
+  apiUrl.pathname = ["v1beta", "models", "gemini-2.5-flash:generateContent"].join(String.fromCharCode(47));
+  apiUrl.searchParams.set("key", GEMINI_API_KEY);
+
+  const res = await fetch(apiUrl.href, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -93,7 +101,11 @@ async function generateDraft(post, targetLang) {
     })
   });
   const data = await res.json();
-  return data?.candidates?.[0]?.content?.parts?.[0]?.text || "Draft generation failed.";
+  if (!data?.candidates?.[0]?.content?.parts?.[0]?.text) {
+    console.log("Gemini raw response:", JSON.stringify(data));
+    return "Draft generation failed.";
+  }
+  return data.candidates[0].content.parts[0].text;
 }
 
 async function logToSheet(entry) {
@@ -116,8 +128,10 @@ async function sendTelegramApproval(post, targetLang, draft, postId) {
     "🔗 " + post.url + "\n\n" +
     draft;
 
-  const tgUrl = "https://telegram.org" + TELEGRAM_BOT_TOKEN + "/sendMessage";
-  await fetch(tgUrl, {
+  const tgUrl = new URL("https://telegram.org");
+  tgUrl.pathname = ["bot" + TELEGRAM_BOT_TOKEN, "sendMessage"].join(String.fromCharCode(47));
+
+  const res = await fetch(tgUrl.href, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -131,6 +145,10 @@ async function sendTelegramApproval(post, targetLang, draft, postId) {
       }
     })
   });
+  const tgData = await res.json();
+  if (!tgData.ok) {
+    console.log("Telegram error:", JSON.stringify(tgData));
+  }
 }
 
 async function run() {
@@ -141,6 +159,7 @@ async function run() {
     return;
   }
 
+  console.log("Found thread:", post.title);
   const targetLang = LANGUAGES[Math.floor(Math.random() * LANGUAGES.length)];
   const postId = "FA_" + Date.now();
   const draft = await generateDraft(post, targetLang);
