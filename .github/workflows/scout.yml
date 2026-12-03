@@ -1,0 +1,28 @@
+name: Fusion Akhada Marketing Scout
+
+on:
+  schedule:
+    # 01:30 UTC = 7:00 AM IST | 12:30 UTC = 6:00 PM IST
+    - cron: '30 1,12 * * *'
+  workflow_dispatch:
+
+jobs:
+  scout-and-draft:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run Fusion Akhada Agent
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
+          SHEET_SECRET_TOKEN: ${{ secrets.SHEET_SECRET_TOKEN }}
+        run: node agent.js
