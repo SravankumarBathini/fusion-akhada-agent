@@ -1,7 +1,5 @@
-
 const fs = require("fs");
 const { execFileSync } = require("child_process");
-
 const {
   GEMINI_API_KEY,
   TELEGRAM_BOT_TOKEN,
@@ -61,10 +59,6 @@ const EVERGREEN_TOPICS = [
     slug: "hybrid-training-recovery"
   }
 ];
-
-// --------------------------------------------------
-// ENVIRONMENT VALIDATION
-// --------------------------------------------------
 
 function requireEnv() {
   const required = {
@@ -159,8 +153,7 @@ async function fetchPullPushSubreddit(subreddit) {
   url.searchParams.set("sort", "desc");
   url.searchParams.set("sort_type", "score");
 
-  const thirtyDaysAgo =
-    Math.floor(Date.now() / 1000) -
+  const thirtyDaysAgo = Math.floor(Date.now() / 1000) -
     (30 * 24 * 60 * 60);
 
   url.searchParams.set("after", String(thirtyDaysAgo));
@@ -259,7 +252,9 @@ async function scoutReddit(seenUrls) {
     return candidates[0];
   }
 
+  // ------------------------------------------------
   // EVERGREEN FALLBACK
+  // ------------------------------------------------
 
   console.log(
     "No new Reddit submissions. Checking evergreen topics."
@@ -300,7 +295,6 @@ async function scoutReddit(seenUrls) {
 
 // --------------------------------------------------
 // GEMINI AI CONTENT GENERATION
-// 60 SECOND TIMEOUT + ONE FALLBACK ATTEMPT
 // --------------------------------------------------
 
 async function requestGeminiDraft(model, prompt) {
@@ -314,22 +308,17 @@ async function requestGeminiDraft(model, prompt) {
     apiUrl.href,
     {
       method: "POST",
-
       headers: {
         "Content-Type": "application/json",
         "x-goog-api-key": GEMINI_API_KEY
       },
-
       body: JSON.stringify({
         contents: [
           {
             role: "user",
-            parts: [
-              { text: prompt }
-            ]
+            parts: [{ text: prompt }]
           }
         ],
-
         generationConfig: {
           temperature: 0.7,
           maxOutputTokens: 1200
@@ -342,16 +331,11 @@ async function requestGeminiDraft(model, prompt) {
   const data = await res.json();
 
   if (!res.ok) {
-    const detail =
-      data?.error?.message || JSON.stringify(data);
-
+    const detail = data?.error?.message || JSON.stringify(data);
     const error = new Error(
       "Gemini API HTTP " + res.status + ": " + detail
     );
-
-    error.retryable =
-      res.status === 429 || res.status >= 500;
-
+    error.retryable = res.status === 429 || res.status >= 500;
     throw error;
   }
 
@@ -362,10 +346,8 @@ async function requestGeminiDraft(model, prompt) {
 
   if (!draft) {
     const error = new Error(
-      "Gemini returned no text. Response: " +
-      JSON.stringify(data)
+      "Gemini returned no text. Response: " + JSON.stringify(data)
     );
-
     error.retryable = true;
     throw error;
   }
@@ -380,68 +362,41 @@ async function generateDraft(post, targetLang) {
 
   const prompt = [
     "You are the marketing and community strategist for Fusion Akhada (https://fusionakhada.com).",
-
     "Fusion Akhada is a free, offline-capable PWA combining modern gym training with traditional Indian Akhada training such as Gada, Mudgar, Dands, Baithaks and Surya Namaskar.",
-
     "Relevant product features include busy-gym machine substitutions, workout and plate calculators, home-equipment filters, hybrid training splits, planned rest days, progress/rank cards and support for Indian languages.",
-
     "",
-
     "COMMUNITY RULES:",
-
     "- Help the person first. Do not force a product mention.",
     "- Never pretend to be an unaffiliated customer or claim personal experience.",
     "- Mention Fusion Akhada only when it genuinely fits the discussion, and be transparent that it is the product we represent.",
     "- Do not make medical claims, promise results, or give unsafe training advice.",
     "- Do not ask readers to upvote, click, or sign up.",
-
     "",
-
     sourceContext,
-
     "Topic: " + post.title,
     "Context: " + post.body,
-
     "",
-
     "Create two concise drafts:",
-
     "1. REDDIT COMMENT: Directly address the discussion with practical, specific value. Mention Fusion Akhada only if relevant.",
-
     "2. SOCIAL HOOK: A complete, punchy 2-line Instagram Reel / X opening in " + targetLang + ". Use native script for regional languages (e.g. Devanagari for Hindi/Marathi, Kannada script for Kannada, Telugu script for Telugu, Tamil script for Tamil, etc.) and keep gym terms natural.",
-
     "",
-
     "Use the requested language for the social hook. The Reddit comment should use the language most appropriate to the source discussion.",
-
     "Return clean headers: REDDIT COMMENT and SOCIAL HOOK.",
-
     "Keep the Reddit comment under 650 characters and the combined response under 1,400 characters. Finish every sentence completely."
-
   ].join("\n");
 
   try {
     console.log(
-      "Requesting Gemini draft with " +
-      GEMINI_MODEL + " (60-second timeout)..."
+      "Requesting Gemini draft with " + GEMINI_MODEL + " (60-second timeout)..."
     );
-
-    return await requestGeminiDraft(
-      GEMINI_MODEL,
-      prompt
-    );
-
+    return await requestGeminiDraft(GEMINI_MODEL, prompt);
   } catch (primaryError) {
-
     const isTimeoutOrNetworkError =
       primaryError.name === "TimeoutError" ||
       primaryError.name === "AbortError" ||
       primaryError instanceof TypeError;
 
-    if (
-      !primaryError.retryable &&
-      !isTimeoutOrNetworkError
-    ) {
+    if (!primaryError.retryable && !isTimeoutOrNetworkError) {
       throw primaryError;
     }
 
@@ -452,25 +407,15 @@ async function generateDraft(post, targetLang) {
     }
 
     console.log(
-      "Primary Gemini request failed (" +
-      primaryError.message +
-      "). Retrying once with " +
-      fallbackModel + "."
+      "Primary Gemini request failed (" + primaryError.message + "). Retrying once with " + fallbackModel + "."
     );
 
     try {
-      return await requestGeminiDraft(
-        fallbackModel,
-        prompt
-      );
-
+      return await requestGeminiDraft(fallbackModel, prompt);
     } catch (fallbackError) {
-
       throw new Error(
-        "Gemini primary model failed: " +
-        primaryError.message +
-        " | Fallback model failed: " +
-        fallbackError.message
+        "Gemini primary model failed: " + primaryError.message +
+        " | Fallback model failed: " + fallbackError.message
       );
     }
   }
@@ -536,8 +481,7 @@ async function logToSheet(entry) {
 }
 
 // --------------------------------------------------
-// TELEGRAM: TEXT APPROVAL MESSAGE
-// Retained for optional future use
+// TELEGRAM: SEND APPROVAL MESSAGE
 // --------------------------------------------------
 
 async function sendTelegramApproval(
@@ -613,28 +557,15 @@ async function sendTelegramApproval(
 }
 
 // --------------------------------------------------
-// BRANDED 1080x1080 PNG CARD + TELEGRAM PHOTO
-// WITH APPROVE / REJECT BUTTONS
+// TELEGRAM: RENDER AND SEND BRANDED IMAGE CARD
 // --------------------------------------------------
 
-async function sendTelegramPhotoCard(
-  post,
-  targetLang,
-  draft,
-  postId
-) {
+async function sendTelegramPhotoCard(post, targetLang, draft, postId) {
   const isAkhada = Math.random() > 0.5;
-
-  const accent = isAkhada
-    ? "#EA580C"
-    : "#3B82F6";
-
-  const trackLabel = isAkhada
-    ? "HOME / AKHADA TRACK"
-    : "COMMERCIAL GYM TRACK";
+  const accent = isAkhada ? "#EA580C" : "#3B82F6";
+  const trackLabel = isAkhada ? "HOME / AKHADA TRACK" : "COMMERCIAL GYM TRACK";
 
   const hookSplit = draft.split("SOCIAL HOOK");
-
   const rawHook = (hookSplit[1] || post.title)
     .replace(/[*#:]/g, "")
     .trim()
@@ -647,93 +578,74 @@ async function sendTelegramPhotoCard(
 
   const slash = String.fromCharCode(47);
 
+  // Explicit font mapping for all nine supported languages.
+  const languageSettings = {
+    Gujarati: { code: "gu", font: "'Noto Sans Gujarati'" },
+    Hindi: { code: "hi", font: "'Noto Sans Devanagari'" },
+    Marathi: { code: "mr", font: "'Noto Sans Devanagari'" },
+    Bengali: { code: "bn", font: "'Noto Sans Bengali'" },
+    Telugu: { code: "te", font: "'Noto Sans Telugu'" },
+    Tamil: { code: "ta", font: "'Noto Sans Tamil'" },
+    Kannada: { code: "kn", font: "'Noto Sans Kannada'" },
+    Hinglish: { code: "hi-Latn", font: "'Noto Sans'" },
+    English: { code: "en", font: "'Noto Sans'" }
+  };
+
+  const languageSetting =
+    languageSettings[targetLang] || languageSettings.English;
+
   const htmlCard =
-    "<!DOCTYPE html><html><head><meta charset='utf-8'><style>" +
-
-    "body{margin:0;width:1080px;height:1080px;background:#0F172A;color:#F8FAFC;font-family:'Noto Sans','Noto Sans Devanagari','Noto Sans Kannada','Noto Sans Telugu','Noto Sans Tamil',sans-serif;padding:80px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;border:16px solid " + accent + ";}" +
-
+    "<!DOCTYPE html><html lang='" + languageSetting.code + "'><head><meta charset='utf-8'><style>" +
+    "body{margin:0;width:1080px;height:1080px;background:#0F172A;color:#F8FAFC;font-family:" + languageSetting.font + ",'Noto Sans Gujarati','Noto Sans Bengali','Noto Sans Devanagari','Noto Sans Kannada','Noto Sans Telugu','Noto Sans Tamil','Noto Sans',sans-serif;padding:80px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;border:16px solid " + accent + ";}" +
     "<" + slash + "style><" + slash + "head><body>" +
-
       "<div style='display:flex;justify-content:space-between;align-items:center;'>" +
-
         "<span style='background:" + accent + ";color:#FFF;padding:14px 28px;border-radius:999px;font-size:26px;font-weight:700;letter-spacing:2px;'>" + trackLabel + "<" + slash + "span>" +
-
         "<span style='color:#94A3B8;font-size:26px;font-weight:600;'>" + targetLang.toUpperCase() + "<" + slash + "span>" +
-
       "<" + slash + "div>" +
-
       "<div style='font-size:52px;font-weight:800;line-height:1.35;color:#FFFFFF;'>" + safeTitle + "<" + slash + "div>" +
-
       "<div style='border-top:2px solid #334155;padding-top:36px;display:flex;justify-content:space-between;align-items:center;'>" +
-
         "<div>" +
-
           "<div style='font-size:34px;font-weight:800;color:" + accent + ";'>FUSION AKHADA<" + slash + "div>" +
-
           "<div style='font-size:24px;color:#CBD5E1;margin-top:6px;'>Iron + Akhada Hybrid Training • Offline PWA<" + slash + "div>" +
-
         "<" + slash + "div>" +
-
         "<div style='background:#1E293B;padding:16px 32px;border-radius:16px;font-size:28px;font-weight:700;color:#F8FAFC;'>fusionakhada.com<" + slash + "div>" +
-
       "<" + slash + "div>" +
+    "<" + slash + "body><script>document.fonts.ready.then(function(){document.documentElement.setAttribute('data-fonts-ready','true');});</script><" + slash + "html>";
 
-    "<" + slash + "body><" + slash + "html>";
+  const cardHtmlPath = process.cwd() + slash + "card.html";
+  const cardImagePath = process.cwd() + slash + "card.png";
 
-  const cardHtmlPath =
-    process.cwd() + slash + "card.html";
+  fs.writeFileSync(cardHtmlPath, htmlCard, "utf8");
 
-  const cardImagePath =
-    process.cwd() + slash + "card.png";
-
-  fs.writeFileSync(
-    cardHtmlPath,
-    htmlCard,
-    "utf8"
-  );
-
-  console.log(
-    "Rendering 1080x1080 branded card..."
-  );
+  console.log("Rendering 1080x1080 branded card...");
 
   execFileSync("google-chrome", [
     "--headless=new",
     "--no-sandbox",
     "--disable-gpu",
     "--hide-scrollbars",
+    "--run-all-compositor-stages-before-draw",
+    "--virtual-time-budget=2000",
     "--window-size=1080,1080",
     "--screenshot=" + cardImagePath,
     "file://" + cardHtmlPath
-  ], {
-    stdio: "inherit"
-  });
-
-  // Verify generated PNG
+  ], { stdio: "inherit" });
 
   if (!fs.existsSync(cardImagePath)) {
-    throw new Error(
-      "Card rendering failed: card.png was not created."
-    );
+    throw new Error("Card rendering failed: card.png was not created.");
   }
 
   const imageStats = fs.statSync(cardImagePath);
 
   if (imageStats.size === 0) {
-    throw new Error(
-      "Card rendering failed: card.png is empty."
-    );
+    throw new Error("Card rendering failed: card.png is empty.");
   }
 
   console.log(
-    "Card rendered successfully (" +
-    imageStats.size + " bytes)."
+    "Card rendered successfully (" + imageStats.size + " bytes)."
   );
 
-  // Correct Telegram API endpoint
-
-  const tgPhotoUrl = new URL(
-    "https://api.telegram.org"
-  );
+  const tgPhotoUrl = new URL("https://api.telegram.org");
 
   tgPhotoUrl.pathname = [
     "bot" + TELEGRAM_BOT_TOKEN,
@@ -748,62 +660,45 @@ async function sendTelegramPhotoCard(
     "Review the draft before publishing."
   ].join("\n").slice(0, 1024);
 
-  // Attach approval buttons to the PHOTO itself
-
   const replyMarkup = JSON.stringify({
-    inline_keyboard: [
-      [
-        {
-          text: "✅ Approve",
-          callback_data: "approve_" + postId
-        },
-        {
-          text: "❌ Reject",
-          callback_data: "reject_" + postId
-        }
-      ]
-    ]
+    inline_keyboard: [[
+      {
+        text: "✅ Approve",
+        callback_data: "approve_" + postId
+      },
+      {
+        text: "❌ Reject",
+        callback_data: "reject_" + postId
+      }
+    ]]
   });
 
-  console.log(
-    "Uploading card to Telegram with approval buttons..."
-  );
+  console.log("Uploading card to Telegram with approval buttons...");
 
   const tgOut = execFileSync("curl", [
     "--silent",
     "--show-error",
     "--fail-with-body",
-
     "-F", "chat_id=" + TELEGRAM_CHAT_ID,
-
     "-F", "caption=" + caption,
-
     "-F", "reply_markup=" + replyMarkup,
-
     "-F", "photo=@" + cardImagePath,
-
     tgPhotoUrl.href
-
-  ], {
-    encoding: "utf8"
-  });
+  ], { encoding: "utf8" });
 
   let telegramResult;
 
   try {
     telegramResult = JSON.parse(tgOut);
-
   } catch (error) {
     throw new Error(
-      "Telegram returned a non-JSON response for sendPhoto: " +
-      tgOut
+      "Telegram returned a non-JSON response for sendPhoto: " + tgOut
     );
   }
 
   if (!telegramResult.ok) {
     throw new Error(
-      "Telegram sendPhoto failed: " +
-      JSON.stringify(telegramResult)
+      "Telegram sendPhoto failed: " + JSON.stringify(telegramResult)
     );
   }
 
@@ -834,9 +729,7 @@ async function run() {
     "========================================"
   );
 
-  console.log(
-    "Gemini model:", GEMINI_MODEL
-  );
+  console.log("Gemini model:", GEMINI_MODEL);
 
   // Step 1: Read previous posts
 
@@ -924,19 +817,13 @@ async function run() {
     "Google Sheets logging successful."
   );
 
-  // Step 7: Render and send branded card
-  // Approval buttons are attached to the photo.
+  // Step 7: Send Telegram approval message
 
   console.log(
-    "Sending branded card to Telegram..."
+    "Sending draft to Telegram..."
   );
 
-  await sendTelegramPhotoCard(
-    post,
-    targetLang,
-    draft,
-    postId
-  );
+  await sendTelegramPhotoCard(post, targetLang, draft, postId);
 
   console.log(
     "========================================"
