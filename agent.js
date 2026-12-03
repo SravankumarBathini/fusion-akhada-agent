@@ -30,7 +30,7 @@ function decodeHtml(str) {
 
 async function scoutReddit(seenUrls) {
   for (const sub of SUBREDDITS) {
-    const feedUrl = "https://reddit.com" + sub + "/hot.rss?limit=15";
+    const feedUrl = new URL(["r", sub, "hot.rss"].join("/"), "https://reddit.com").href + "?limit=15";
     const res = await fetch(feedUrl, {
       headers: { "User-Agent": "Mozilla/5.0 (compatible; FusionAkhadaBot/1.0)" }
     });
