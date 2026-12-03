@@ -549,7 +549,6 @@ async function sendTelegramPhotoCard(post, targetLang, draft, postId) {
   const accent = isAkhada ? "#EA580C" : "#3B82F6";
   const trackLabel = isAkhada ? "HOME / AKHADA TRACK" : "COMMERCIAL GYM TRACK";
 
-  // Extract the Social Hook section for the visual card
   const hookSplit = draft.split("SOCIAL HOOK");
   const rawHook = (hookSplit[1] || post.title)
     .replace(/[*#:]/g, "")
@@ -563,12 +562,14 @@ async function sendTelegramPhotoCard(post, targetLang, draft, postId) {
 
   const slash = String.fromCharCode(47);
   const htmlCard =
-    "<div style='width:1080px;height:1080px;background:#0F172A;color:#F8FAFC;font-family:sans-serif;padding:80px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;border:16px solid " + accent + ";'>" +
+    "<!DOCTYPE html><html><head><meta charset='utf-8'><style>" +
+    "body{margin:0;width:1080px;height:1080px;background:#0F172A;color:#F8FAFC;font-family:'Noto Sans','Noto Sans Devanagari','Noto Sans Kannada','Noto Sans Telugu','Noto Sans Tamil',sans-serif;padding:80px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;border:16px solid " + accent + ";}" +
+    "<" + slash + "style><" + slash + "head><body>" +
       "<div style='display:flex;justify-content:space-between;align-items:center;'>" +
         "<span style='background:" + accent + ";color:#FFF;padding:14px 28px;border-radius:999px;font-size:26px;font-weight:700;letter-spacing:2px;'>" + trackLabel + "<" + slash + "span>" +
         "<span style='color:#94A3B8;font-size:26px;font-weight:600;'>" + targetLang.toUpperCase() + "<" + slash + "span>" +
       "<" + slash + "div>" +
-      "<div style='font-size:54px;font-weight:800;line-height:1.35;color:#FFFFFF;'>" + safeTitle + "<" + slash + "div>" +
+      "<div style='font-size:52px;font-weight:800;line-height:1.35;color:#FFFFFF;'>" + safeTitle + "<" + slash + "div>" +
       "<div style='border-top:2px solid #334155;padding-top:36px;display:flex;justify-content:space-between;align-items:center;'>" +
         "<div>" +
           "<div style='font-size:34px;font-weight:800;color:" + accent + ";'>FUSION AKHADA<" + slash + "div>" +
@@ -576,28 +577,21 @@ async function sendTelegramPhotoCard(post, targetLang, draft, postId) {
         "<" + slash + "div>" +
         "<div style='background:#1E293B;padding:16px 32px;border-radius:16px;font-size:28px;font-weight:700;color:#F8FAFC;'>fusionakhada.com<" + slash + "div>" +
       "<" + slash + "div>" +
-    "<" + slash + "div>";
+    "<" + slash + "body><" + slash + "html>";
 
-  const qcUrl = new URL("https://quickchart.io");
-  qcUrl.pathname = ["html-to-image"].join(slash);
+  fs.writeFileSync("card.html", htmlCard);
 
-  const imgRes = await fetchWithTimeout(qcUrl.href, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      html: htmlCard,
-      width: 1080,
-      height: 1080,
-      format: "png"
-    })
-  }, 20000);
+  execFileSync("google-chrome", [
+    "--headless=new",
+    "--no-sandbox",
+    "--disable-gpu",
+    "--window-size=1080,1080",
+    "--hide-scrollbars",
+    "--screenshot=card.png",
+    "file://" + process.cwd() + slash + "card.html"
+  ]);
 
-  if (!imgRes.ok) {
-    console.log("Visual card skipped (HTTP " + imgRes.status + ")");
-    return;
-  }
-
-  const imgBuffer = await imgRes.arrayBuffer();
+  const imgBuffer = fs.readFileSync("card.png");
   const form = new FormData();
   form.append("chat_id", TELEGRAM_CHAT_ID);
   form.append("caption", "🎨 Branded Visual Card (" + postId + ") — Ready to post once approved!");
@@ -611,6 +605,7 @@ async function sendTelegramPhotoCard(post, targetLang, draft, postId) {
     body: form
   }, 20000);
 }
+
 
 
 async function run() {
