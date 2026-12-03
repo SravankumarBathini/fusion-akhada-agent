@@ -591,19 +591,19 @@ async function sendTelegramPhotoCard(post, targetLang, draft, postId) {
     "file://" + process.cwd() + slash + "card.html"
   ]);
 
-  const imgBuffer = fs.readFileSync("card.png");
-  const form = new FormData();
-  form.append("chat_id", TELEGRAM_CHAT_ID);
-  form.append("caption", "🎨 Branded Visual Card (" + postId + ") — Ready to post once approved!");
-  form.append("photo", new Blob([imgBuffer], { type: "image/png" }), postId + ".png");
-
-  const tgPhotoUrl = new URL("https://telegram.org");
+    const tgPhotoUrl = new URL("https://telegram.org");
   tgPhotoUrl.pathname = ["bot" + TELEGRAM_BOT_TOKEN, "sendPhoto"].join(slash);
 
-  await fetchWithTimeout(tgPhotoUrl.href, {
-    method: "POST",
-    body: form
-  }, 20000);
+  const tgOut = execFileSync("curl", [
+    "-s",
+    "-F", "chat_id=" + TELEGRAM_CHAT_ID,
+    "-F", "caption=🎨 Branded Visual Card (" + postId + ") — Ready to post once approved!",
+    "-F", "photo=@card.png",
+    tgPhotoUrl.href
+  ], { encoding: "utf8" });
+
+  console.log("Telegram photo response:", tgOut);
+
 }
 
 
