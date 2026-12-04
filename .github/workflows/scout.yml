@@ -19,11 +19,21 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y fonts-noto-core
+          fc-cache -f
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
+
+      - name: Verify execution environment
+        run: |
+          node --version
+          npm --version
+          google-chrome --version
+          curl --version
+          fc-match "Noto Sans Telugu"
+          fc-match "Noto Sans Tamil"
 
       - name: Run Fusion Akhada Agent
         env:
@@ -32,4 +42,5 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
           SHEET_SECRET_TOKEN: ${{ secrets.SHEET_SECRET_TOKEN }}
+          CHROME_BIN: google-chrome
         run: node agent.js
