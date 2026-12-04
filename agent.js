@@ -1,5 +1,7 @@
+
 const fs = require("fs");
 const { execFileSync } = require("child_process");
+
 const {
   GEMINI_API_KEY,
   TELEGRAM_BOT_TOKEN,
@@ -33,25 +35,25 @@ const EDITORIAL_SERIES = [
     id: "science",
     label: "THE SCIENCE OF STRENGTH",
     descriptor: "TRAINING, EXPLAINED",
-    keywords: /progressive overload|hypertrophy|muscle growth|strength|recovery|fatigue|sets|reps|tempo|training volume|rest day|protein|mobility|conditioning|warm.?up/i
+    keywords: /progressive overload|hypertrophy|muscle growth|strength|recovery|fatigue|sets|reps|tempo|training volume|rest day|protein|mobility|conditioning|warm.?up|deload|exercise order/i
   },
   {
     id: "akhada",
     label: "THE AKHADA ARCHIVES",
     descriptor: "INDIAN TRAINING HERITAGE",
-    keywords: /gada|mudgar|mudgal|akhada|akhara|dand|baithak|bethak|kushti|pehlwan|mace|club swinging|surya namaskar/i
+    keywords: /gada|mudgar|mudgal|akhada|akhara|dand|baithak|bethak|kushti|pehlwan|mace|club swinging|surya namaskar|sapate/i
   },
   {
     id: "hybrid",
     label: "TWO WORLDS. ONE ATHLETE.",
     descriptor: "MODERN GYM × AKHADA",
-    keywords: /hybrid|combine|combining|gym and|home workout|dumbbell|bodyweight|equipment|substitution|machine|workout plan/i
+    keywords: /hybrid|combine|combining|gym and|home workout|dumbbell|bodyweight|equipment|substitution|machine|workout plan|movement pattern/i
   },
   {
     id: "discipline",
     label: "THE DISCIPLINE PROJECT",
     descriptor: "CONSISTENCY OVER HYPE",
-    keywords: /consisten|habit|busy|motivation|discipline|routine|missed workout|schedule|long.?term|sustainable/i
+    keywords: /consisten|habit|busy|motivation|discipline|routine|missed workout|schedule|long.?term|sustainable|training age/i
   },
   {
     id: "product",
@@ -61,44 +63,195 @@ const EDITORIAL_SERIES = [
   }
 ];
 
+// Original editorial prompts.
+// These are not represented as Reddit posts or third-party findings.
 const EVERGREEN_TOPICS = [
-  {
-    subreddit: "FusionAkhada",
-    title: "How can I combine gym strength training with traditional Indian exercises?",
-    body: "A practical discussion about combining progressive overload with Dands, Baithaks, Gada and Mudgar without compromising recovery.",
-    slug: "gym-and-akhada-hybrid-training"
-  },
-  {
-    subreddit: "FusionAkhada",
-    title: "What makes a home workout genuinely effective with limited equipment?",
-    body: "A discussion about building a balanced strength routine with dumbbells, bodyweight movements and traditional Akhada exercises.",
-    slug: "limited-equipment-home-workout"
-  },
-  {
-    subreddit: "FusionAkhada",
-    title: "How do you stay consistent with training when work gets busy?",
-    body: "A discussion about shorter sessions, planned rest days, habit formation and sustainable training consistency.",
-    slug: "consistent-training-busy-schedule"
-  },
-  {
-    subreddit: "FusionAkhada",
-    title: "How should someone progress with Dands and Baithaks?",
-    body: "A discussion about sensible progressions, technique, volume management and recovery for traditional bodyweight training.",
-    slug: "dands-baithaks-progression"
-  },
-  {
-    subreddit: "FusionAkhada",
-    title: "How do you adapt a workout when gym equipment is occupied?",
-    body: "A discussion about choosing equivalent movement patterns and practical substitutions when machines or benches are unavailable.",
-    slug: "busy-gym-exercise-substitutions"
-  },
-  {
-    subreddit: "FusionAkhada",
-    title: "How much recovery is needed when mixing strength and conditioning?",
-    body: "A discussion about managing training volume, fatigue, rest days and progression across a hybrid fitness routine.",
-    slug: "hybrid-training-recovery"
-  }
-];
+  [
+    "gym-and-akhada-hybrid-training",
+    "How can modern strength training and Akhada exercises fit into one programme?",
+    "Build a balanced week around movement patterns, training priorities and recovery rather than stacking every demanding exercise into every session."
+  ],
+  [
+    "limited-equipment-home-workout",
+    "What makes a limited-equipment home workout effective?",
+    "Explore progressive overload with adjustable difficulty, tempo, range of motion and consistent exercise selection."
+  ],
+  [
+    "consistent-training-busy-schedule",
+    "How can training stay consistent during demanding work weeks?",
+    "Discuss minimum viable sessions, realistic weekly targets and how to resume after a missed workout without trying to make up every missed session."
+  ],
+  [
+    "dands-baithaks-progression",
+    "How should a beginner-to-intermediate trainee progress Dands and Baithaks?",
+    "Cover technique quality, manageable volume, leverage changes, gradual progressions and recovery."
+  ],
+  [
+    "busy-gym-exercise-substitutions",
+    "How do you choose a useful substitute when gym equipment is occupied?",
+    "Compare movement patterns, target muscles, available equipment and the purpose of the original exercise."
+  ],
+  [
+    "hybrid-training-recovery",
+    "How should recovery be managed when strength and conditioning share a week?",
+    "Explain total workload, session spacing, fatigue signals and why recovery needs vary by person."
+  ],
+  [
+    "push-pull-legs-movement-patterns",
+    "Is a body-part split necessary for building a balanced strength routine?",
+    "Compare body-part splits and movement-pattern programming without declaring one universally best."
+  ],
+  [
+    "progressive-overload-with-dumbbells",
+    "How can progressive overload work when dumbbell weights are limited?",
+    "Discuss reps, sets, tempo, range of motion, unilateral variations and when equipment should become heavier."
+  ],
+  [
+    "training-volume-quality",
+    "How can someone tell whether their weekly training volume is productive?",
+    "Explore hard sets, exercise quality, performance trends and recovery rather than relying on a universal set target."
+  ],
+  [
+    "rest-between-sets",
+    "How should rest periods change between strength and conditioning exercises?",
+    "Explain how rest duration relates to the goal of the set, performance and exercise complexity."
+  ],
+  [
+    "warmup-purpose",
+    "What should a useful strength-training warm-up actually accomplish?",
+    "Cover general preparation, movement rehearsal and progressive warm-up sets without turning warm-ups into exhausting workouts."
+  ],
+  [
+    "mobility-versus-flexibility",
+    "What is the practical difference between mobility and flexibility in training?",
+    "Explain usable range of motion, control and task-specific movement preparation."
+  ],
+  [
+    "unilateral-training-balance",
+    "When are unilateral exercises useful in a strength programme?",
+    "Discuss single-arm and single-leg work, stability demands, side-to-side comparisons and sensible loading."
+  ],
+  [
+    "grip-training-context",
+    "How can grip training support a broader strength programme?",
+    "Explore carries, hangs and loaded holds while considering forearm fatigue and its effect on other lifts."
+  ],
+  [
+    "shoulder-friendly-pushing",
+    "How can pushing exercises be selected around individual shoulder tolerance?",
+    "Emphasize pain-free range, technique, exercise variation and the need to stop and assess persistent pain."
+  ],
+  [
+    "hinge-squat-push-pull",
+    "Which fundamental movement patterns help organize a full-body routine?",
+    "Introduce squat, hinge, push, pull, carry and trunk-control patterns as a planning framework."
+  ],
+  [
+    "training-to-failure",
+    "Does every working set need to reach muscular failure?",
+    "Discuss effort, proximity to failure, technique breakdown and how exercise risk affects set termination."
+  ],
+  [
+    "deload-fatigue-management",
+    "When might reducing training load be more productive than pushing harder?",
+    "Describe accumulated fatigue, performance changes and planned or responsive reductions in workload."
+  ],
+  [
+    "muscle-soreness-myths",
+    "Is muscle soreness a reliable measure of workout quality?",
+    "Separate soreness from productive stimulus and discuss performance, adaptation and recovery."
+  ],
+  [
+    "strength-conditioning-order",
+    "Should strength work or conditioning come first in a combined session?",
+    "Explain how priority, intensity and session goals influence exercise order."
+  ],
+  [
+    "gada-training-foundations",
+    "What foundations should come before adding more complex Gada movements?",
+    "Discuss shoulder and trunk control, grip, stance, movement familiarity and conservative skill progression."
+  ],
+  [
+    "mudgar-practice-volume",
+    "How can Mudgar practice be balanced with other upper-body training?",
+    "Consider total shoulder, elbow, wrist and grip workload, technique quality and session placement."
+  ],
+  [
+    "dand-variation-selection",
+    "How should Dand variations be selected for different training goals?",
+    "Compare variations by skill, range, loading and control; avoid presenting advanced variations as mandatory."
+  ],
+  [
+    "baithak-technique-awareness",
+    "What should trainees pay attention to when practising Baithaks?",
+    "Discuss controlled repetitions, comfortable range, posture, foot pressure and gradual workload."
+  ],
+  [
+    "traditional-training-context",
+    "What can modern trainees learn from the structure of traditional Akhada practice?",
+    "Explore discipline, skill practice, community and progressive physical preparation without romanticizing or making unsupported historical claims."
+  ],
+  [
+    "surya-namaskar-training-role",
+    "Where can Surya Namaskar fit within a broader fitness routine?",
+    "Consider its role as movement practice or conditioning depending on pace, experience and programme goals."
+  ],
+  [
+    "exercise-selection-minimalism",
+    "How many exercises does a useful workout really need?",
+    "Discuss selecting movements that serve the goal, covering key patterns and progressing them consistently."
+  ],
+  [
+    "tracking-training-progress",
+    "What should a trainee track beyond body weight?",
+    "Explore performance, repetitions, load, consistency, recovery and optional measurements in context."
+  ],
+  [
+    "training-plateaus",
+    "What should be reviewed when strength progress appears to stall?",
+    "Check consistency, technique, loading, volume, sleep, nutrition and measurement noise before changing everything."
+  ],
+  [
+    "home-training-space",
+    "How can a small home training space support a complete routine?",
+    "Prioritize safe clearance, stable equipment, movement choices and an organized session plan."
+  ],
+  [
+    "exercise-tempo-purpose",
+    "When does changing repetition tempo make sense?",
+    "Explain control and intent while avoiding claims that slow repetitions are automatically superior."
+  ],
+  [
+    "fitness-goal-priorities",
+    "How should someone choose between strength, muscle growth and conditioning priorities?",
+    "Show how a primary goal can guide weekly allocation while maintaining supporting qualities."
+  ],
+  [
+    "return-after-break",
+    "How should training resume after a few weeks away?",
+    "Recommend rebuilding with conservative volume and loads, assessing tolerance and avoiding attempts to immediately match previous numbers."
+  ],
+  [
+    "sleep-training-recovery",
+    "How does sleep fit into a realistic training and recovery plan?",
+    "Explain sleep as one recovery input alongside workload, nutrition, stress and individual circumstances."
+  ],
+  [
+    "protein-meal-patterns",
+    "How can everyday meals support strength training without complicated diets?",
+    "Discuss practical protein-containing foods, meal consistency and dietary preferences without prescribing medical nutrition advice."
+  ],
+  [
+    "training-without-gym",
+    "Can a structured strength routine be built without a commercial gym?",
+    "Explore bodyweight, dumbbell and traditional implements, with clear progression and safety constraints."
+  ],
+  [
+    "fitness-app-usefulness",
+    "What makes a workout-planning app genuinely useful during training?",
+    "Focus on clear plans, exercise guidance, progress tracking, accessibility and reliable offline access where available."
+  ]
+].map(([slug, title, body]) => ({ slug, title, body }));
 
 function requireEnv() {
   const required = {
@@ -115,19 +268,34 @@ function requireEnv() {
 
   if (missing.length) {
     throw new Error(
-      "Missing required environment variables: " + missing.join(", ")
+      "Missing required environment variables: " +
+      missing.join(", ")
     );
   }
 }
 
-async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+async function fetchWithTimeout(
+  url,
+  options = {},
+  timeoutMs = 15000
+) {
   return fetch(url, {
     ...options,
     signal: AbortSignal.timeout(timeoutMs)
   });
 }
 
-async function getSeenUrls() {
+function normalizeTopic(value) {
+  return String(value || "")
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+async function getSheetState() {
   const url = new URL(SHEET_WEBHOOK_URL);
   url.searchParams.set("token", SHEET_SECRET_TOKEN);
 
@@ -142,144 +310,35 @@ async function getSeenUrls() {
   const rows = await res.json();
 
   if (!Array.isArray(rows)) {
-    throw new Error("Google Sheets returned an unexpected format.");
-  }
-
-  return new Set(
-    rows
-      .slice(1)
-      .map(row => Array.isArray(row) ? row[1] : "")
-      .filter(Boolean)
-      .map(value => String(value).trim())
-  );
-}
-
-function makeRedditUrl(item) {
-  if (item.full_link && item.full_link.startsWith("https://")) {
-    return item.full_link;
-  }
-
-  if (item.permalink) {
-    return "https://www.reddit.com" + item.permalink;
-  }
-
-  if (item.id) {
-    return "https://www.reddit.com/comments/" + item.id + "/";
-  }
-
-  return "";
-}
-
-async function fetchPullPushSubreddit(subreddit) {
-  const url = new URL(
-    "https://api.pullpush.io/reddit/search/submission/"
-  );
-
-  url.searchParams.set("subreddit", subreddit);
-  url.searchParams.set("size", "25");
-  url.searchParams.set("sort", "desc");
-  url.searchParams.set("sort_type", "score");
-  url.searchParams.set(
-    "after",
-    String(
-      Math.floor(Date.now() / 1000) -
-      30 * 24 * 60 * 60
-    )
-  );
-
-  const res = await fetchWithTimeout(url.href, {
-    headers: {
-      Accept: "application/json",
-      "User-Agent": "FusionAkhadaMarketingAgent/2.0"
-    }
-  });
-
-  if (!res.ok) {
     throw new Error(
-      "PullPush returned HTTP " +
-      res.status +
-      " for r/" +
-      subreddit
+      "Google Sheets returned an unexpected format."
     );
   }
 
-  const payload = await res.json();
+  const dataRows = rows.slice(1).filter(Array.isArray);
+  const seenUrls = new Set();
+  const seenTopics = new Set();
 
-  if (!Array.isArray(payload.data)) {
-    throw new Error(
-      "Unexpected PullPush response for r/" + subreddit
-    );
-  }
+  for (const row of dataRows) {
+    if (row[1]) {
+      seenUrls.add(String(row[1]).trim());
+    }
 
-  return payload.data;
-}
-
-async function scoutReddit(seenUrls) {
-  const candidates = [];
-
-  for (const subreddit of ["Fitness_India", "homegym"]) {
-    try {
-      const items = await fetchPullPushSubreddit(subreddit);
-
-      console.log(
-        "Fetched " +
-        items.length +
-        " submissions from r/" +
-        subreddit
-      );
-
-      for (const item of items) {
-        const title = String(item.title || "").trim();
-        const url = makeRedditUrl(item);
-        const body = String(item.selftext || "")
-          .trim()
-          .slice(0, 1200);
-
-        if (
-          !title ||
-          !url ||
-          seenUrls.has(url) ||
-          (item.is_self === false && !body) ||
-          item.removed_by_category ||
-          item.deleted
-        ) {
-          continue;
-        }
-
-        candidates.push({
-          subreddit,
-          title,
-          body: body || title,
-          url,
-          score: Number(item.score || 0),
-          createdUtc: Number(item.created_utc || 0),
-          isEvergreen: false
-        });
-      }
-    } catch (error) {
-      console.log(
-        "Reddit scout warning: " + error.message
-      );
+    if (row[2]) {
+      seenTopics.add(normalizeTopic(row[2]));
     }
   }
 
-  candidates.sort(
-    (a, b) =>
-      b.score - a.score ||
-      b.createdUtc - a.createdUtc
-  );
+  return {
+    seenUrls,
+    seenTopics,
+    processedPostCount: dataRows.length
+  };
+}
 
-  if (candidates.length) {
-    return candidates[0];
-  }
-
-  console.log(
-    "No new Reddit submissions. Checking evergreen topics."
-  );
-
+async function scoutOriginalTopic(state) {
   const startIndex =
-    Math.floor(Date.now() / 86400000) %
-    EVERGREEN_TOPICS.length;
+    state.processedPostCount % EVERGREEN_TOPICS.length;
 
   for (
     let offset = 0;
@@ -294,15 +353,19 @@ async function scoutReddit(seenUrls) {
     const url =
       "evergreen://fusionakhada/" + topic.slug;
 
-    if (!seenUrls.has(url)) {
-      return {
-        ...topic,
-        url,
-        score: 0,
-        createdUtc: 0,
-        isEvergreen: true
-      };
+    if (
+      state.seenUrls.has(url) ||
+      state.seenTopics.has(normalizeTopic(topic.title))
+    ) {
+      continue;
     }
+
+    return {
+      ...topic,
+      url,
+      sourceType: "original",
+      isEvergreen: true
+    };
   }
 
   return null;
@@ -320,7 +383,6 @@ function classifySeries(post) {
 }
 
 function chooseLanguage(processedPostCount) {
-  // Rotate through all nine languages from the number of posts already logged.
   return LANGUAGES[
     processedPostCount % LANGUAGES.length
   ];
@@ -388,59 +450,49 @@ async function requestGeminiDraft(model, prompt) {
 }
 
 async function generateDraft(post, targetLang, series) {
-  const sourceContext = post.isEvergreen
-    ? "This is an evergreen editorial topic, not a live Reddit discussion."
-    : "This topic was surfaced from a public discussion in r/" +
-      post.subreddit +
-      ". Do not quote or impersonate the author.";
-
   const prompt = [
     "You are the senior editorial director and evidence-conscious strength-training writer for Fusion Akhada (https://fusionakhada.com).",
 
-    "BRAND POSITIONING: A premium sports-performance brand that brings modern strength-training principles together with Indian Akhada heritage. The tone is disciplined, intelligent, confident, grounded and culturally respectful. Never sound like a generic motivational fitness page.",
+    "BRAND: A premium sports-performance brand bringing modern strength-training principles together with Indian Akhada heritage. Tone: disciplined, intelligent, confident, grounded and culturally respectful. Never sound like a generic motivational fitness page.",
 
-    "PRODUCT: Fusion Akhada is a free, installable, offline-capable PWA combining modern gym training with Gada, Mudgar, Dands, Baithaks and Surya Namaskar. It includes practical workout planning and training tools. Mention a feature only when it genuinely helps the topic.",
+    "PRODUCT: Fusion Akhada is a free, installable, offline-capable PWA combining modern gym training with Gada, Mudgar, Dands, Baithaks and Surya Namaskar. It includes practical workout planning and training tools. Mention a feature only when genuinely relevant.",
 
     "EDITORIAL SERIES: " +
     series.label +
     " — " +
     series.descriptor,
 
-    "SOURCE: " + sourceContext,
+    "SOURCE: This is an original Fusion Akhada editorial topic. It is not a live Reddit discussion and must not be attributed to Reddit or another publisher.",
+
     "TOPIC: " + post.title,
-    "CONTEXT: " + post.body,
 
-    "LANGUAGE: Write the social content in " +
+    "EDITORIAL CONTEXT: " + post.body,
+
+    "LANGUAGE: Write social content in " +
     targetLang +
-    ". For Indian languages, use the correct native script. Hinglish should use natural Roman script. Keep commonly used exercise names and gym terms natural; do not produce stiff literal translations.",
+    ". For Indian languages use the correct native script. Hinglish uses natural Roman script. Keep common exercise names and gym terms natural; avoid stiff literal translations.",
 
-    "QUALITY STANDARD:",
+    "QUALITY: Teach one useful idea with a clear takeaway. Explain why and use a practical example where useful. Do not invent research, statistics, studies, quotations, credentials or product capabilities. Distinguish established principles from context-dependent advice. No body shaming, miracle transformations, guaranteed results, diagnosis or unsafe instructions. Compare traditional and modern training fairly. Avoid engagement bait, fake urgency, excessive emojis and generic slogans.",
 
-    "- Teach one useful idea with a clear takeaway. Specificity beats hype.",
-    "- Explain the why, not just the what. Use a practical example when it improves understanding.",
-    "- Do not invent research, statistics, study findings, quotations, credentials or product capabilities.",
-    "- Distinguish established principles from context-dependent advice. Avoid absolute claims.",
-    "- No body shaming, miracle transformations, guaranteed results, medical diagnosis or unsafe training instructions.",
-    "- Do not imply traditional training is automatically superior to modern training, or vice versa. Compare fairly.",
-    "- Avoid engagement bait, fake urgency, excessive emojis, hashtags stuffed into copy, and generic phrases such as 'no pain no gain'.",
-    "- Reddit comment: help the community first; do not force promotion or pretend to be an unaffiliated user.",
-    "- Instagram copy: should stand alone, sound editorial, and invite a save/share only if genuinely useful.",
+    "COMMUNITY COMMENT: Write a useful standalone community-style contribution under 700 characters. Do not pretend to reply to a real person or imply it came from Reddit.",
+
+    "SOCIAL CAPTION: Standalone editorial copy. Invite a save/share only if genuinely useful. Mention Fusion Akhada subtly only if relevant.",
 
     "RETURN EXACTLY THESE SECTIONS:",
 
     "EDITORIAL ANGLE: one sentence describing the central insight.",
 
-    "REDDIT COMMENT: a useful, conversational response under 700 characters. If the source is evergreen, write it as a standalone community answer, not a reply to a nonexistent person.",
+    "COMMUNITY COMMENT: useful, conversational standalone contribution under 700 characters.",
 
-    "SOCIAL HOOK: a compelling opening of no more than 18 words in the requested language.",
+    "SOCIAL HOOK: compelling opening of no more than 18 words.",
 
-    "SOCIAL CAPTION: 80–130 words in the requested language. Deliver a useful explanation and one clear takeaway. Include a subtle Fusion Akhada mention only if relevant.",
+    "SOCIAL CAPTION: 80–130 words in the requested language, useful explanation and one clear takeaway.",
 
-    "VISUAL HEADLINE: a concise headline of 3–8 words in the requested language, suitable for a premium square graphic. Avoid punctuation-heavy formatting.",
+    "VISUAL HEADLINE: concise 3–8 word headline suitable for a premium square graphic.",
 
-    "VISUAL SUBLINE: one supporting sentence, maximum 14 words, in the requested language.",
+    "VISUAL SUBLINE: one supporting sentence, maximum 14 words.",
 
-    "FACT CHECK NOTE: state whether the content uses general training principles or relies on a specific factual claim that should be verified. Never fabricate a citation."
+    "FACT CHECK NOTE: say whether this uses general training principles or a specific factual claim requiring verification. Never fabricate a citation."
   ].join("\n");
 
   try {
@@ -505,12 +557,15 @@ function extractSection(
     )
     .join("|");
 
+  const lookahead = next
+    ? "(?=\\n\\s*(?:" + next + ")\\s*:|$)"
+    : "(?=$)";
+
   const regex = new RegExp(
     "(?:^|\\n)\\s*" +
     escaped +
-    "\\s*:\\s*([\\s\\S]*?)(?=\\n\\s*(?:" +
-    next +
-    ")\\s*:|$)",
+    "\\s*:\\s*([\\s\\S]*?)" +
+    lookahead,
     "i"
   );
 
@@ -644,16 +699,13 @@ function buildCardHtml({
 
   const seriesLabel = escapeHtml(series.label);
   const font = languageFont(targetLang);
-  const titleLength = headline.length;
 
   const titleSize =
-    titleLength > 48
+    headline.length > 48
       ? 66
-      : titleLength > 30
+      : headline.length > 30
         ? 78
         : 92;
-
-  const accent = BRAND.accent;
 
   return `<!doctype html>
 <html lang="${escapeHtml(targetLang)}">
@@ -715,7 +767,7 @@ body:before{
 .mark{
   width:38px;
   height:38px;
-  border:2px solid ${accent};
+  border:2px solid ${BRAND.accent};
   border-radius:50%;
   display:grid;
   place-items:center;
@@ -757,7 +809,7 @@ body:before{
 .accentline{
   width:88px;
   height:6px;
-  background:${accent};
+  background:${BRAND.accent};
   margin:42px 0 26px
 }
 .subline{
@@ -894,6 +946,7 @@ async function sendTelegramPhotoCard(
     "FUSION AKHADA | EDITORIAL REVIEW",
     "Series: " + series.label,
     "Topic: " + post.title,
+    "Source: Original Fusion Akhada editorial",
     "Language: " + targetLang,
     "Post ID: " + postId,
     "",
@@ -983,28 +1036,48 @@ async function run() {
   console.log("FUSION AKHADA | PREMIUM EDITORIAL AGENT");
   console.log("========================================");
   console.log("Gemini model:", GEMINI_MODEL);
-
-  const seenUrls = await getSeenUrls();
-
   console.log(
-    "Previously logged source URLs:",
-    seenUrls.size
+    "Discovery mode: ORIGINAL EDITORIAL LIBRARY (no Reddit scraping)"
+  );
+  console.log(
+    "Available original topics:",
+    EVERGREEN_TOPICS.length
   );
 
-  const post = await scoutReddit(seenUrls);
+  const state = await getSheetState();
+
+  console.log(
+    "Previously logged rows:",
+    state.processedPostCount
+  );
+  console.log(
+    "Previously logged source URLs:",
+    state.seenUrls.size
+  );
+  console.log(
+    "Previously logged topic hooks:",
+    state.seenTopics.size
+  );
+
+  const post = await scoutOriginalTopic(state);
 
   if (!post) {
     console.log(
-      "No unseen Reddit or evergreen topics remain."
+      "All original editorial topics have already been used."
+    );
+    console.log(
+      "No Gemini request, Sheets append or Telegram message was created."
     );
     return;
   }
 
   const series = classifySeries(post);
-  const targetLang = chooseLanguage(seenUrls.size);
+  const targetLang = chooseLanguage(
+    state.processedPostCount
+  );
   const postId = "FA_" + Date.now();
 
-  console.log("Selected topic:", post.title);
+  console.log("Selected original topic:", post.title);
   console.log("Editorial series:", series.label);
   console.log("Language:", targetLang);
 
@@ -1015,7 +1088,8 @@ async function run() {
   );
 
   const requiredSections = [
-    "REDDIT COMMENT",
+    "EDITORIAL ANGLE",
+    "COMMUNITY COMMENT",
     "SOCIAL HOOK",
     "SOCIAL CAPTION",
     "VISUAL HEADLINE",
@@ -1035,42 +1109,10 @@ async function run() {
     );
   }
 
-  const factCheckNote = extractSection(
-    draft,
-    "FACT CHECK NOTE",
-    []
-  );
-
-  const redditComment = extractSection(
-    draft,
-    "REDDIT COMMENT",
-    [
-      "SOCIAL HOOK",
-      "SOCIAL CAPTION",
-      "VISUAL HEADLINE",
-      "VISUAL SUBLINE",
-      "FACT CHECK NOTE"
-    ]
-  );
-
-  const socialCaption = extractSection(
-    draft,
-    "SOCIAL CAPTION",
-    [
-      "VISUAL HEADLINE",
-      "VISUAL SUBLINE",
-      "FACT CHECK NOTE"
-    ]
-  );
-
   await logToSheet({
     source_url: post.url,
     topic_hook: post.title,
-    platform: post.isEvergreen
-      ? "Evergreen + Instagram"
-      : "Reddit (r/" +
-        post.subreddit +
-        ") + Instagram",
+    platform: "Fusion Akhada Original + Instagram",
     language: targetLang,
     draft_copy: draft,
     status: "Pending",
@@ -1089,7 +1131,7 @@ async function run() {
 
   console.log("========================================");
   console.log(
-    "SUCCESS: Premium editorial draft sent for approval."
+    "SUCCESS: Original editorial draft sent for approval."
   );
   console.log("Post ID:", postId);
   console.log("========================================");
